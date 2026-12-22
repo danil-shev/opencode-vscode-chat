@@ -335,7 +335,7 @@ export class OpencodeAgentHost implements vscode.Disposable {
             this.subscribe(socket, channel);
           }
         }
-        const directory = this.serverManager.getWorkspaceDirectory();
+        const directory = this.resolveWorkingDirectory();
         return {
           protocolVersion: chosen,
           serverSeq: this.seq,
@@ -540,8 +540,12 @@ export class OpencodeAgentHost implements vscode.Disposable {
     };
   }
 
+  private resolveWorkingDirectory(): string | undefined {
+    return this.serverManager.getWorkspaceDirectory() || os.homedir() || undefined;
+  }
+
   private workingDirectoryUris(): string[] {
-    const dir = this.serverManager.getWorkspaceDirectory();
+    const dir = this.resolveWorkingDirectory();
     if (!dir) return [];
     try {
       return [vscode.Uri.file(dir).toString()];
@@ -713,7 +717,7 @@ export class OpencodeAgentHost implements vscode.Disposable {
         : `ahp-session:/${crypto.randomUUID()}`;
     await this.ensureCatalog();
     const client: any = await this.serverManager.ensureRunning();
-    const dir = this.serverManager.getWorkspaceDirectory();
+    const dir = this.resolveWorkingDirectory();
     const created: any = await client.session.create({
       ...(dir ? { directory: dir } : {}),
       title: "New chat",
@@ -774,7 +778,7 @@ export class OpencodeAgentHost implements vscode.Disposable {
 
   private async loadTurnsFromOpenCode(session: HostSession): Promise<any[]> {
     const client: any = await this.serverManager.ensureRunning();
-    const dir = this.serverManager.getWorkspaceDirectory();
+    const dir = this.resolveWorkingDirectory();
     const res: any = await client.session.messages({
       sessionID: session.openCodeId,
       ...(dir ? { directory: dir } : {}),
@@ -983,7 +987,7 @@ export class OpencodeAgentHost implements vscode.Disposable {
     const run = async () => {
       try {
         const client: any = await this.serverManager.ensureRunning();
-        const dir = this.serverManager.getWorkspaceDirectory();
+        const dir = this.resolveWorkingDirectory();
         const promptArgs: any = {
           sessionID: session.openCodeId,
           agent,
