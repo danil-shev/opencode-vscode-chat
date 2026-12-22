@@ -132,6 +132,34 @@ export class OpencodeAgentHost implements vscode.Disposable {
     }
   }
 
+  private ownsServer = true;
+
+  private async probeExistingHost(port: number): Promise<boolean> {
+    return new Promise((resolve) => {
+      let settled = false;
+      const done = (value: boolean) => {
+        if (settled) return;
+        settled = true;
+        try {
+          socket.close();
+        } catch {
+          // ignore
+        }
+        resolve(value);
+      };
+      const socket = new WebSocket(`ws://127.0.0.1:${port}`);
+      const timer = setTimeout(() => done(false), 1200);
+      socket.once("open", () => {
+        clearTimeout(timer);
+        done(true);
+      });
+      socket.once("error", () => {
+        clearTimeout(timer);
+        done(false);
+      });
+    });
+  }
+
   private async startServer(): Promise<void> {
     const stored = this.context.globalState.get<number>(HOST_PORT_STATE_KEY);
     const preferred = typeof stored === "number" && stored > 0 ? stored : DEFAULT_HOST_PORT;
@@ -140,10 +168,21 @@ export class OpencodeAgentHost implements vscode.Disposable {
       try {
         await this.listen(port);
         this.port = port;
+        this.ownsServer = true;
         void this.context.globalState.update(HOST_PORT_STATE_KEY, port);
         return;
-      } catch {
-        // try next port
+      } catch (error) {
+        // Another VS Code window (editor/Agents) of this extension may already
+        // host the WebSocket server on the same port: reuse its address.
+        if ((error as any)?.code === "EADDRINUSE") {
+          const existing = await this.probeExistingHost(port);
+          if (existing) {
+            this.port = port;
+            this.ownsServer = false;
+            debugLog("register:reusing existing host", { port });
+            return;
+          }
+        }
       }
     }
     log.error("Could not start OpenCode agent host WebSocket server");
@@ -1026,10 +1065,12 @@ export class OpencodeAgentHost implements vscode.Disposable {
     }
     this.connections.clear();
     this.subscribers.clear();
-    try {
-      this.wss?.close();
-    } catch {
-      // ignore
+    if (this.ownsServer) {
+      try {
+        this.wss?.close();
+      } catch {
+        // ignore
+      }
     }
     this.wss = undefined;
     for (const disposable of this.disposables.splice(0)) {
