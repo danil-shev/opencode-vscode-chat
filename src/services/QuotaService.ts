@@ -11,6 +11,7 @@ import type {
   QuotaItem,
   PlatformQuota,
   AuthData,
+  DeepSeekAuthData,
   OpenAIAuthData,
   ZhipuAuthData,
   CopilotAuthData,
@@ -29,6 +30,7 @@ const COPILOT_EDITOR_VERSION = "vscode/1.107.0";
 const COPILOT_EDITOR_PLUGIN_VERSION = `copilot-chat/${COPILOT_VERSION}`;
 const COPILOT_USER_AGENT = `GitHubCopilotChat/${COPILOT_VERSION}`;
 
+const DEEPSEEK_BALANCE_URL = "https://api.deepseek.com/user/balance";
 const OPENAI_USAGE_URL = "https://chatgpt.com/backend-api/wham/usage";
 const OPENAI_OAUTH_TOKEN_URL = "https://auth.openai.com/oauth/token";
 const OPENAI_CLIENT_ID = "app_EMoamEEZ73f0CkXaXp7hrann";
@@ -363,6 +365,17 @@ export class QuotaService extends EventEmitter {
       );
     }
 
+    // DeepSeek account balance
+    if (auth?.deepseek?.key) {
+      tasks.push(
+        this.fetchDeepSeek(auth.deepseek)
+          .then((p) => {
+            if (p) platforms.push(p);
+          })
+          .catch(() => { }),
+      );
+    }
+
     // Zhipu
     if (auth?.["zhipuai-coding-plan"]?.key) {
       tasks.push(
@@ -424,6 +437,7 @@ export class QuotaService extends EventEmitter {
     // If no auth file, surface an OpenCode card in error state so UI still shows a provider
     const hasRecognizedProviders = Boolean(
       auth?.openai ||
+      auth?.deepseek ||
       auth?.["zhipuai-coding-plan"] ||
       auth?.["zai-coding-plan"] ||
       auth?.["github-copilot"] ||
@@ -462,6 +476,72 @@ export class QuotaService extends EventEmitter {
   }
 
   // â”€â”€ Platform fetchers â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+
+  /**
+   * DeepSeek account balance (GET /user/balance).
+   */
+  private async fetchDeepSeek(auth: DeepSeekAuthData): Promise<PlatformQuota | null> {
+    const key = auth?.key?.trim();
+    if (!key) return null;
+    try {
+      const response = await httpsGet(DEEPSEEK_BALANCE_URL, {
+        Authorization: `Bearer ${key}`,
+        Accept: "application/json",
+        "User-Agent": USER_AGENT,
+      });
+      if (response.statusCode < 200 || response.statusCode >= 300) {
+        return {
+          platform: "deepseek",
+          account: maskAccount(key),
+          title: "DeepSeek",
+          status: "error",
+          error: `HTTP ${response.statusCode}`,
+          quotas: [],
+        };
+      }
+      const data = safeJsonParse(response.body);
+      const available = data?.is_available !== false;
+      const infos = Array.isArray(data?.balance_infos) ? data.balance_infos : [];
+      const quotas: QuotaItem[] = infos.map((info: any) => {
+        const currency = typeof info?.currency === "string" ? info.currency : "USD";
+        const total = info?.total_balance !== undefined ? String(info.total_balance) : "0";
+        const granted = info?.granted_balance !== undefined ? String(info.granted_balance) : undefined;
+        const toppedUp = info?.topped_up_balance !== undefined ? String(info.topped_up_balance) : undefined;
+        return {
+          label: `Balance (${currency})`,
+          remainPercent: available ? 100 : 0,
+          percentLabel: `${total} ${currency}${available ? " left" : " (unavailable)"}`,
+          usedTotalDisplay:
+            toppedUp !== undefined || granted !== undefined
+              ? `Top-up ${toppedUp ?? "0"} · Granted ${granted ?? "0"} ${currency}`
+              : undefined,
+        } satisfies QuotaItem;
+      });
+      if (quotas.length === 0) {
+        quotas.push({
+          label: "Balance",
+          remainPercent: available ? 100 : 0,
+          percentLabel: available ? "Available" : "Unavailable",
+        });
+      }
+      return {
+        platform: "deepseek",
+        account: maskAccount(key),
+        title: "DeepSeek",
+        status: available ? "ok" : "warning",
+        quotas,
+      };
+    } catch (error) {
+      return {
+        platform: "deepseek",
+        account: maskAccount(key),
+        title: "DeepSeek",
+        status: "error",
+        error: error instanceof Error ? error.message : String(error),
+        quotas: [],
+      };
+    }
+  }
 
   private async fetchOpenAI(auth: OpenAIAuthData): Promise<PlatformQuota | null> {
     if (!auth?.access) {

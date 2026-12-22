@@ -852,6 +852,40 @@ export class ChatViewProvider
   private isBootstrappingWebview: boolean = false;
   private hasInitializedWebview: boolean = false;
   private sessionsListRequestVersion = 0;
+  private externalServerRefreshTimer: NodeJS.Timeout | null = null;
+
+  /**
+   * When the extension is attached to an external/shared OpenCode server
+   * (opencode.serverPort > 0), periodically refresh sessions and the current
+   * transcript so changes made by other clients become visible.
+   * With the extension-managed server (default) no polling is done.
+   */
+  private startExternalServerRefreshLoop(): void {
+    if (this.externalServerRefreshTimer) return;
+    this.externalServerRefreshTimer = setInterval(() => {
+      void (async () => {
+        try {
+          const configuredPort = vscode.workspace
+            .getConfiguration("opencode")
+            .get<number>("serverPort", 0);
+          if (!configuredPort || configuredPort <= 0) return;
+          if (this.serverManager.getStatus() !== "running") return;
+          if (this.getEffectiveProcessingSessionIds().length > 0) return;
+          await this.handleGetSessions();
+          if (this.currentSessionId) {
+            await this.handleLoadSession(this.currentSessionId);
+          }
+        } catch (error) {
+          this.logger.debug("Auto refresh skipped", {
+            error: error instanceof Error ? error.message : String(error),
+          });
+        }
+      })();
+    }, 15_000);
+    if (typeof this.externalServerRefreshTimer.unref === "function") {
+      this.externalServerRefreshTimer.unref();
+    }
+  }
   private lastSessionsPayloadFingerprint: string | undefined;
   /** Cache last message args for retry functionality */
   private lastSendMessageArgs?: {
@@ -2038,6 +2072,17 @@ export class ChatViewProvider
       if (abandonIfStale("loadSdkRenderableHistory")) return;
       const messages = sessionHistory.messages;
 
+      // Inherit the model actually used by this session (as stored in the
+      // OpenCode transcript), so the VS Code client matches the Desktop/TUI
+      // session instead of the agent default.
+      await this.inheritSessionModelFromMessages(
+        sessionId,
+        Array.isArray(sessionHistory.sdkMessages)
+          ? sessionHistory.sdkMessages
+          : messages,
+      );
+      if (abandonIfStale("inheritSessionModelFromMessages")) return;
+
       this.logger.debug('[handleLoadSession] Processed messages', {
         sessionId,
         processedCount: messages.length,
@@ -2249,6 +2294,79 @@ export class ChatViewProvider
     const models = await this.modelAndAgentManager.handleGetModels();
     this.syncSelectedModelFromManager();
     return models;
+  }
+
+  /**
+   * Detect the model used by a session from its OpenCode transcript and adopt
+   * it as the selected model. Compaction/summary assistant messages are skipped
+   * because they run on the lightweight compaction model.
+   */
+  private async inheritSessionModelFromMessages(
+    sessionId: string,
+    messages: unknown[],
+  ): Promise<void> {
+    try {
+      let detected:
+        | { providerID: string; modelID: string }
+        | undefined;
+      for (let i = messages.length - 1; i >= 0; i -= 1) {
+        const raw = messages[i] as any;
+        const info = raw?.info && typeof raw.info === "object" ? raw.info : raw;
+        if (!info || typeof info !== "object") continue;
+        if (
+          info.summary === true ||
+          info.mode === "compaction" ||
+          info.agent === "compaction"
+        ) {
+          continue;
+        }
+        const providerID = this.firstNonEmptyString(
+          info.providerID,
+          info.model?.providerID,
+        );
+        const modelID = this.firstNonEmptyString(
+          info.modelID,
+          info.model?.modelID,
+        );
+        if (providerID && modelID) {
+          detected = { providerID, modelID };
+          break;
+        }
+      }
+      if (!detected) return;
+
+      const current = this.modelAndAgentManager.getSelectedModel();
+      if (
+        current?.providerID === detected.providerID &&
+        current?.modelID === detected.modelID
+      ) {
+        return;
+      }
+
+      const knownModels = this.modelAndAgentManager.getAvailableModels();
+      const match = knownModels.find(
+        (m) =>
+          m.providerID === detected.providerID &&
+          m.modelID === detected.modelID,
+      );
+      const next = {
+        providerID: detected.providerID,
+        modelID: detected.modelID,
+        providerName: match?.providerName || detected.providerID,
+      };
+      this.selectedModel = next;
+      await this.modelAndAgentManager.setSelectedModel(next);
+      this.logger.info("Inherited model from session transcript", {
+        sessionId,
+        providerID: next.providerID,
+        modelID: next.modelID,
+      });
+    } catch (error) {
+      this.logger.warn("Failed to inherit model from session transcript", {
+        sessionId,
+        error: error instanceof Error ? error.message : String(error),
+      });
+    }
   }
 
   /**
@@ -3297,6 +3415,8 @@ export class ChatViewProvider
               // Fetch and send full agents list to webview
               await this.modelAndAgentManager.handleGetAgents();
 
+              this.startExternalServerRefreshLoop();
+
               // TEMPORARILY DISABLED: Fetch and send commands list for SkillsPanel
               // This is loading 700+ skills and causing massive delays
               // TODO: Re-enable after implementing proper pagination/lazy loading
@@ -3399,6 +3519,16 @@ export class ChatViewProvider
                 currentSession.id,
               );
               const messages = sessionHistory.messages;
+
+              // Inherit the model actually used by this session (as stored in the
+              // OpenCode transcript), so the VS Code client matches the Desktop/TUI
+              // session instead of the agent default.
+              await this.inheritSessionModelFromMessages(
+                currentSession.id,
+                Array.isArray(sessionHistory.sdkMessages)
+                  ? sessionHistory.sdkMessages
+                  : messages,
+              );
               this.logHistoryRenderDiagnostics(
                 "webview.ready.current-session",
                 currentSession.id,
@@ -4165,6 +4295,19 @@ export class ChatViewProvider
         }
         case "getSessions": {
           await this.handleGetSessions();
+          break;
+        }
+        case "refreshData": {
+          try {
+            await this.handleGetSessions();
+            if (this.currentSessionId) {
+              await this.handleLoadSession(this.currentSessionId);
+            }
+          } catch (error) {
+            this.logger.warn("Manual refresh failed", {
+              error: error instanceof Error ? error.message : String(error),
+            });
+          }
           break;
         }
         case "getSubagentConversation": {
@@ -5203,6 +5346,10 @@ export class ChatViewProvider
       this.hasInitializedWebview = false;
       this.sessionsListRequestVersion = 0;
       this.lastSessionsPayloadFingerprint = undefined;
+      if (this.externalServerRefreshTimer) {
+        clearInterval(this.externalServerRefreshTimer);
+        this.externalServerRefreshTimer = null;
+      }
       statusSubscription.dispose();
       serverErrorOutputSubscription.dispose();
       // Don't dispose the singleton tracker - it's shared

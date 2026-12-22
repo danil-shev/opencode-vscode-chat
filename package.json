@@ -11,9 +11,9 @@
   "bugs": {
     "url": "https://github.com/chryzxc/vscode-opencode/issues"
   },
-  "version": "0.2.0",
+  "version": "0.3.0",
   "opencodeCompatibility": {
-    "extensionVersion": "0.2.0",
+    "extensionVersion": "0.3.0",
     "sdk": {
       "package": "@opencode-ai/sdk",
       "supportedRange": ">=1.18.0 <1.20.0",
@@ -175,6 +175,11 @@
           "type": "string",
           "default": "",
           "description": "Password for the OpenCode server (OPENCODE_SERVER_PASSWORD, basic auth user 'opencode'). Leave empty to use the OPENCODE_SERVER_PASSWORD environment variable or auto-generate a password for the managed server."
+        },
+        "opencode.compactionFallbackModel": {
+          "type": "string",
+          "default": "deepseek/deepseek-flash",
+          "description": "Fallback model (provider/modelID) used for session compaction after user confirmation when compaction with the configured compaction model fails (for example, quota exhausted)."
         },
         "opencode.autoStart": {
           "type": "boolean",

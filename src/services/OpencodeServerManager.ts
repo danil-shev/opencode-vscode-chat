@@ -1652,9 +1652,97 @@ export class OpencodeServerManager {
     return fallback;
   }
 
+  /**
+   * Compact a session with an explicit override of agent.compaction.model.
+   * Config.update would dispose the instance, so instead a short-lived second
+   * server is started with OPENCODE_CONFIG_CONTENT overriding only the
+   * compaction model; it shares the OpenCode database and auth/config files.
+   */
+  private async summarizeWithModelOverride(
+    sessionId: string,
+    overrideModel: { providerID: string; modelID: string },
+    workspaceDirectory?: string,
+  ): Promise<{ data?: unknown }> {
+    const port = await this.findAvailablePort();
+    const password = crypto.randomBytes(24).toString("hex");
+    const binary = this.resolveOpencodeBinaryPath();
+    const spawnOptions: cp.SpawnOptions = {
+      stdio: ["ignore", "pipe", "pipe"],
+      env: {
+        ...process.env,
+        OPENCODE_SERVER_PASSWORD: password,
+        OPENCODE_SERVER_USERNAME: "opencode",
+        OPENCODE_CONFIG_CONTENT: JSON.stringify({
+          agent: {
+            compaction: {
+              model: `${overrideModel.providerID}/${overrideModel.modelID}`,
+            },
+          },
+        }),
+      },
+    };
+    if (workspaceDirectory) spawnOptions.cwd = workspaceDirectory;
+    if (process.platform === "win32") {
+      spawnOptions.shell = true;
+    }
+
+    const proc = cp.spawn(binary, ["serve", "--port", String(port)], spawnOptions);
+    let recentOutput = "";
+    try {
+      const url = await new Promise<string>((resolve, reject) => {
+        const timeout = setTimeout(() => {
+          reject(
+            new Error(
+              `Fallback compaction server startup timeout.${recentOutput ? ` Output: ${recentOutput.trim().slice(-400)}` : ""}`,
+            ),
+          );
+        }, 60_000);
+        const onData = (chunk: Buffer) => {
+          const text = chunk.toString();
+          recentOutput = (recentOutput + text).slice(-2000);
+          const match = text.match(/https?:\/\/[^\s]+/);
+          if (text.includes("listening") && match) {
+            clearTimeout(timeout);
+            resolve(match[0].replace(/[^0-9a-zA-Z:/.\-]/g, ""));
+          }
+        };
+        proc.stdout?.on("data", onData);
+        proc.stderr?.on("data", onData);
+        proc.on("error", (error) => {
+          clearTimeout(timeout);
+          reject(error);
+        });
+        proc.on("exit", (code) => {
+          clearTimeout(timeout);
+          reject(new Error(`Fallback compaction server exited with code ${code}`));
+        });
+      });
+
+      const headers = {
+        Authorization: `Basic ${Buffer.from(`opencode:${password}`).toString("base64")}`,
+      };
+      const client = createOpencodeClient({
+        baseUrl: url,
+        directory: workspaceDirectory,
+        headers,
+      });
+      return await client.session.summarize({
+        sessionID: sessionId,
+        providerID: overrideModel.providerID,
+        modelID: overrideModel.modelID,
+        ...(workspaceDirectory ? { directory: workspaceDirectory } : {}),
+      });
+    } finally {
+      this.terminateProcessTree(proc);
+    }
+  }
+
   async compactSession(
     sessionId: string,
     model: { providerID: string; modelID: string },
+    options?: {
+      overrideCompactionModel?: { providerID: string; modelID: string };
+    },
   ): Promise<{ data?: unknown }> {
     if (!this.client) {
       throw new Error("Cannot compact session: client not available");
@@ -1665,6 +1753,18 @@ export class OpencodeServerManager {
 
     try {
       const workspaceDirectory = this.getWorkspaceDirectory();
+      if (options?.overrideCompactionModel) {
+        log.info("[OPENCOD GO MODEL] compactSession with model override", {
+          sessionId,
+          overrideProviderID: options.overrideCompactionModel.providerID,
+          overrideModelID: options.overrideCompactionModel.modelID,
+        });
+        return await this.summarizeWithModelOverride(
+          sessionId,
+          options.overrideCompactionModel,
+          workspaceDirectory,
+        );
+      }
       const compactionModel = await this.resolveConfiguredCompactionModel(model);
       log.info("[OPENCOD GO MODEL] compactSession called", {
         sessionId,

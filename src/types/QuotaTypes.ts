@@ -45,8 +45,14 @@ export interface CopilotAuthData {
   expires?: number;
 }
 
+export interface DeepSeekAuthData {
+  type: string;
+  key?: string;
+}
+
 export interface AuthData {
   openai?: OpenAIAuthData;
+  deepseek?: DeepSeekAuthData;
   "zhipuai-coding-plan"?: ZhipuAuthData;
   "zai-coding-plan"?: ZhipuAuthData;
   "github-copilot"?: CopilotAuthData;

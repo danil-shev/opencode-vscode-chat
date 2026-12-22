@@ -485,6 +485,16 @@ export const StickyHeader = memo(function StickyHeader() {
         <Button
           variant="ghost"
           size="icon"
+          className="oc-refresh-btn h-7 w-7"
+          title="Refresh sessions and messages"
+          aria-label="Refresh sessions and messages"
+          onClick={() => vscode.postMessage({ type: "refreshData" })}
+        >
+          <RefreshCw className="h-3.5 w-3.5" />
+        </Button>
+        <Button
+          variant="ghost"
+          size="icon"
           className="oc-history-btn h-7 w-7"
           title="View sessions"
           aria-label="Open session history"
@@ -574,8 +584,11 @@ export const HistorySidebar = memo(function HistorySidebar() {
       return !ids.has(parentId);
     });
     const base = topLevel.length > 0 ? topLevel : sessionsList;
+    // Most recently used first: updatedAt reflects last activity in the session.
     const sorted = [...base].sort(
-      (a, b) => (b.createdAt ?? 0) - (a.createdAt ?? 0),
+      (a, b) =>
+        (b.updatedAt ?? b.createdAt ?? 0) -
+        (a.updatedAt ?? a.createdAt ?? 0),
     );
     const q = query.trim().toLowerCase();
     if (!q) return sorted;
@@ -583,6 +596,8 @@ export const HistorySidebar = memo(function HistorySidebar() {
       (session.title || "New chat").toLowerCase().includes(q),
     );
   }, [sessionsList, query]);
+  const pinnedChat = chats[0];
+  const restChats = chats.filter((session) => session.id !== pinnedChat?.id);
 
   function relativeSessionTime(ts: number | undefined): string {
     if (!ts) return "";
@@ -720,6 +735,46 @@ export const HistorySidebar = memo(function HistorySidebar() {
         </div>
       </div>
 
+      {pinnedChat ? (
+        <div className="shrink-0 px-2 pb-1 pt-2">
+          <div className="flex items-center justify-between px-1 pb-1 text-[10px] font-semibold uppercase tracking-[0.1em] oc-text-secondary opacity-70">
+            <span>Last used</span>
+            <span className="tabular-nums opacity-80">
+              {relativeSessionTime(pinnedChat.updatedAt ?? pinnedChat.createdAt)}
+            </span>
+          </div>
+          <button
+            type="button"
+            onClick={() =>
+              handleSwitchSession(
+                pinnedChat.id,
+                pinnedChat.title || "New chat",
+              )
+            }
+            title={fullSessionDateTime(
+              pinnedChat.updatedAt ?? pinnedChat.createdAt,
+            )}
+            className={`flex w-full items-start gap-2 rounded-lg border border-oc-border px-2 py-2 text-left transition-colors ${
+              pinnedChat.id === currentSessionId
+                ? "bg-oc-panel-hover"
+                : "bg-oc-panel hover:bg-oc-panel-hover"
+            }`}
+          >
+            <MessageSquare className="mt-0.5 h-3.5 w-3.5 shrink-0 text-oc-accent" />
+            <span className="min-w-0 flex-1">
+              <span className="block truncate text-[12px] font-medium text-oc-text">
+                {pinnedChat.title || "New chat"}
+              </span>
+              <span className="mt-0.5 block truncate text-[10px] oc-text-secondary opacity-75">
+                {processingSessionIds?.includes(pinnedChat.id)
+                  ? "Working"
+                  : "Continue where you left off"}
+              </span>
+            </span>
+          </button>
+        </div>
+      ) : null}
+
       <div className="flex shrink-0 items-center justify-between px-3 pb-1 pt-2 text-[10px] font-semibold uppercase tracking-[0.1em] oc-text-secondary opacity-70">
         <span>Chats</span>
         {sessionsList.length > 0 ? (
@@ -736,7 +791,7 @@ export const HistorySidebar = memo(function HistorySidebar() {
             </p>
           </div>
         ) : (
-          chats.map((session) => {
+          restChats.map((session) => {
             const isActive = session.id === currentSessionId;
             const isProcessing = processingSessionIds?.includes(session.id) || false;
             const isEditing = editingSessionId === session.id;
@@ -798,7 +853,7 @@ export const HistorySidebar = memo(function HistorySidebar() {
                     onClick={() =>
                       handleSwitchSession(session.id, session.title || "New chat")
                     }
-                    title={fullSessionDateTime(session.createdAt)}
+                    title={fullSessionDateTime(session.updatedAt ?? session.createdAt)}
                     className={`flex w-full items-start gap-2 rounded-md px-2 py-2 pr-12 text-left transition-colors ${isActive ? "bg-oc-panel-hover" : "hover:bg-oc-panel"
                       }`}
                   >
@@ -816,7 +871,7 @@ export const HistorySidebar = memo(function HistorySidebar() {
                             Working
                           </span>
                         ) : (
-                          relativeSessionTime(session.createdAt)
+                          relativeSessionTime(session.updatedAt ?? session.createdAt)
                         )}
                       </span>
                     </span>

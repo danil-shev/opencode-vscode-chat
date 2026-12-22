@@ -58,6 +58,50 @@ export class CompactionManager {
     this.getSelectedModel = fn;
   }
 
+  private isCompactionFallbackEligible(message: string): boolean {
+    return /quota|insufficient|rate[\s_-]?limit|\b429\b|\b401\b|\b403\b|billing|credits?|limit reached|usage limit|exceeded|too many requests|unauthori[sz]ed|not available|subscription|disabled/i.test(
+      message,
+    );
+  }
+
+  private getCompactionFallbackModel(): {
+    providerID: string;
+    modelID: string;
+    label: string;
+  } {
+    const raw =
+      (
+        vscode.workspace
+          .getConfiguration("opencode")
+          .get<string>("compactionFallbackModel", "deepseek/deepseek-flash") || ""
+      ).trim() || "deepseek/deepseek-flash";
+    const slash = raw.indexOf("/");
+    const providerID = slash > 0 ? raw.slice(0, slash) : "deepseek";
+    const modelID =
+      slash > 0 && slash < raw.length - 1 ? raw.slice(slash + 1) : "deepseek-flash";
+    const label =
+      providerID === "deepseek" && modelID.toLowerCase().includes("flash")
+        ? "DeepSeek Flash"
+        : raw;
+    return { providerID, modelID, label };
+  }
+
+  private async confirmFallbackCompaction(
+    primaryMessage: string,
+    fallback: { providerID: string; modelID: string; label: string },
+  ): Promise<boolean> {
+    const action = `Use ${fallback.label}`;
+    const choice = await vscode.window.showWarningMessage(
+      "Compaction with the configured model failed",
+      {
+        modal: true,
+        detail: `Primary compaction failed: ${primaryMessage.slice(0, 400)}\n\nCompact this session with ${fallback.label} (${fallback.providerID}/${fallback.modelID}) instead?`,
+      },
+      action,
+    );
+    return choice === action;
+  }
+
   private normalizeTokenCount(value: unknown): number | undefined {
     return typeof value === "number" && Number.isFinite(value) && value >= 0
       ? Math.floor(value)
@@ -608,10 +652,54 @@ export class CompactionManager {
         throw new Error("Cannot compact session: selected model is required");
       }
 
-      const response = await this.serverManager.compactSession(sessionId, {
-        providerID: selectedModel.providerID,
-        modelID: selectedModel.modelID,
-      });
+      let response: { data?: unknown };
+      let fallbackNotice: string | undefined;
+      try {
+        response = await this.serverManager.compactSession(sessionId, {
+          providerID: selectedModel.providerID,
+          modelID: selectedModel.modelID,
+        });
+      } catch (primaryError) {
+        const primaryMessage =
+          primaryError instanceof Error
+            ? primaryError.message
+            : String(primaryError);
+        const fallback = this.getCompactionFallbackModel();
+        const sameModel =
+          fallback.providerID === selectedModel.providerID &&
+          fallback.modelID === selectedModel.modelID;
+        if (sameModel || !this.isCompactionFallbackEligible(primaryMessage)) {
+          throw primaryError;
+        }
+        this.logger.warn("Compaction failed; asking user before fallback", {
+          sessionId,
+          error: primaryMessage,
+          fallback: `${fallback.providerID}/${fallback.modelID}`,
+        });
+        const approved = await this.confirmFallbackCompaction(
+          primaryMessage,
+          fallback,
+        );
+        if (!approved) {
+          throw primaryError;
+        }
+        response = await this.serverManager.compactSession(
+          sessionId,
+          { providerID: fallback.providerID, modelID: fallback.modelID },
+          {
+            overrideCompactionModel: {
+              providerID: fallback.providerID,
+              modelID: fallback.modelID,
+            },
+          },
+        );
+        fallbackNotice = `Compacted with fallback model ${fallback.label} (${fallback.providerID}/${fallback.modelID})`;
+        this.logger.info("Compaction completed with fallback model", {
+          sessionId,
+          providerID: fallback.providerID,
+          modelID: fallback.modelID,
+        });
+      }
 
       if (!this.didSdkConfirmCompaction(response)) {
         throw new Error("OpenCode did not confirm session compaction");
@@ -653,7 +741,7 @@ export class CompactionManager {
         compacted: !noVisibleChange,
         notice: noVisibleChange
           ? "Nothing to compact yet. This session is already concise."
-          : undefined,
+          : fallbackNotice,
         baselineStats,
         compactionDividerIndex: state.compactionDividerIndex,
         compactionDividerBeforeMessageId: state.compactionDividerBeforeMessageId,
