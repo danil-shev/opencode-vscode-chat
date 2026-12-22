@@ -54,6 +54,9 @@ export class OpencodeChatSessions implements vscode.Disposable {
   private controller: any;
   private catalog: ChatCatalog | undefined;
   private sessionOptions = new Map<string, Record<string, string>>();
+  private refreshRetryCount = 0;
+  private refreshRetryTimer: NodeJS.Timeout | null = null;
+  private disposed = false;
 
   constructor(private readonly serverManager: OpencodeServerManager) {}
 
@@ -361,10 +364,23 @@ export class OpencodeChatSessions implements vscode.Disposable {
         .map((s) => this.createItem(s))
         .filter(Boolean);
       this.controller.items.replace(items);
+      this.refreshRetryCount = 0;
     } catch (error) {
       log.warn("Failed to refresh native chat session items", {
         error: error instanceof Error ? error.message : String(error),
       });
+      if (!this.disposed && this.refreshRetryCount < 5) {
+        this.refreshRetryCount += 1;
+        const delayMs = Math.min(10_000, 1_500 * this.refreshRetryCount);
+        if (this.refreshRetryTimer) clearTimeout(this.refreshRetryTimer);
+        this.refreshRetryTimer = setTimeout(() => {
+          this.refreshRetryTimer = null;
+          void this.refreshItems();
+        }, delayMs);
+        if (typeof (this.refreshRetryTimer as any).unref === "function") {
+          (this.refreshRetryTimer as any).unref();
+        }
+      }
     }
   }
 
@@ -572,6 +588,11 @@ export class OpencodeChatSessions implements vscode.Disposable {
   }
 
   dispose(): void {
+    this.disposed = true;
+    if (this.refreshRetryTimer) {
+      clearTimeout(this.refreshRetryTimer);
+      this.refreshRetryTimer = null;
+    }
     for (const disposable of this.disposables.splice(0)) {
       try {
         disposable.dispose();

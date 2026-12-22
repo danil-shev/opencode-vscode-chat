@@ -436,8 +436,20 @@ export class ChatViewProvider
     }
     const pending = this.deferredStreamDeltas.splice(0);
     for (const item of pending) {
-      this.deliverStreamWebviewEvent(item.event, item.sessionId, item.immediate);
+      try {
+        this.deliverStreamWebviewEvent(item.event, item.sessionId, item.immediate);
+      } catch {
+        // Never let one malformed delta break delivery of the rest.
+      }
     }
+  }
+
+  private clearDeferredStreamDeltas(): void {
+    if (this.deferredStreamFlushTimer) {
+      clearTimeout(this.deferredStreamFlushTimer);
+      this.deferredStreamFlushTimer = null;
+    }
+    this.deferredStreamDeltas.length = 0;
   }
 
   private enqueueStreamWebviewEvent(
@@ -463,8 +475,14 @@ export class ChatViewProvider
             },
           };
         } else {
+          let eventCopy: any = event;
+          try {
+            eventCopy = structuredClone(event);
+          } catch {
+            eventCopy = event;
+          }
           this.deferredStreamDeltas.push({
-            event: structuredClone(event),
+            event: eventCopy,
             sessionId,
             immediate,
             key,
@@ -5429,6 +5447,7 @@ export class ChatViewProvider
         clearInterval(this.externalServerRefreshTimer);
         this.externalServerRefreshTimer = null;
       }
+      this.clearDeferredStreamDeltas();
       statusSubscription.dispose();
       serverErrorOutputSubscription.dispose();
       // Don't dispose the singleton tracker - it's shared
@@ -11457,6 +11476,11 @@ export class ChatViewProvider
     this.hasInitializedWebview = false;
     this.sessionsListRequestVersion = 0;
     this.lastSessionsPayloadFingerprint = undefined;
+    if (this.externalServerRefreshTimer) {
+      clearInterval(this.externalServerRefreshTimer);
+      this.externalServerRefreshTimer = null;
+    }
+    this.clearDeferredStreamDeltas();
     // Memory fix: explicitly clear all session-keyed Maps and Sets so they
     // don't retain historical data if the provider is re-opened in the same
     // VS Code session (webview re-mount without full extension deactivation).
