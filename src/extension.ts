@@ -28,6 +28,7 @@ import * as vscode from "vscode";
 import { installInspectorNetworkCompatibility } from "./utils/InspectorNetworkCompatibility";
 import { OpencodeServerManager } from "./services/OpencodeServerManager";
 import { OpencodeChatSessions } from "./services/OpencodeChatSessions";
+import { OpencodeAgentHost } from "./services/OpencodeAgentHost";
 import { SessionService } from "./services/SessionService";
 import { ChatViewProvider } from "./providers/ChatViewProvider";
 import { ModelCapabilitiesService } from "./services/ModelCapabilitiesService";
@@ -180,6 +181,17 @@ export async function activate(context: vscode.ExtensionContext) {
       });
     } catch (error) {
       log.warn("OpenCode native chat sessions module failed to load", { error });
+    }
+
+    // Register OpenCode as an Agent Host (Agents window / chat agent picker).
+    try {
+      const opencodeAgentHost = new OpencodeAgentHost(serverManager, context);
+      context.subscriptions.push(opencodeAgentHost);
+      void opencodeAgentHost.register().catch((error: unknown) => {
+        log.warn("Failed to register OpenCode agent host", { error });
+      });
+    } catch (error) {
+      log.warn("OpenCode agent host module failed to load", { error });
     }
     statusBarProvider = new StatusBarProvider(serverManager);
     skillManagementService = new SkillManagementService(context);
