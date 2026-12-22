@@ -86,6 +86,7 @@ const SERVER_OUTPUT_LOG_BUDGET_CHARS = 16_384;
 const SERVER_OUTPUT_RECENT_BUFFER_CHARS = 8_192;
 const MANAGED_PORT_STATE_KEY = "opencode.server.lastManagedPort";
 const MANAGED_SERVER_PID_STATE_KEY = "opencode.server.lastManagedPid";
+const MANAGED_PASSWORD_STATE_KEY = "opencode.server.managedPassword";
 const LOOPBACK_HOST = "127.0.0.1";
 const NON_FATAL_SERVER_STDERR_PATTERNS = [
   /MaxListenersExceededWarning/i,
@@ -170,8 +171,14 @@ export class OpencodeServerManager {
     return fromEnv || undefined;
   }
 
-  private resolveManagedPassword(): string {
-    return this.resolveConfiguredPassword() ?? crypto.randomBytes(24).toString("hex");
+  /** Password for reconnecting to a previously managed server in this workspace. */
+  private resolvePersistedManagedPassword(): string | undefined {
+    const stored = this.context.globalState.get<string>(MANAGED_PASSWORD_STATE_KEY);
+    return typeof stored === "string" && stored.trim() ? stored.trim() : undefined;
+  }
+
+  private resolveConnectPassword(): string | undefined {
+    return this.resolveConfiguredPassword() ?? this.resolvePersistedManagedPassword();
   }
 
   /** Headers for direct HTTP calls (health, fetch, resources) against the server. */
@@ -721,7 +728,7 @@ export class OpencodeServerManager {
             workspaceDirectory,
           });
         }
-        this.serverPassword = this.resolveConfiguredPassword();
+        this.serverPassword = this.resolveConnectPassword();
         this.client = createOpencodeClient({
           baseUrl: `http://localhost:${configuredPort}`,
           directory: workspaceDirectory,
@@ -772,7 +779,7 @@ export class OpencodeServerManager {
           });
         }
 
-        this.serverPassword = this.resolveConfiguredPassword();
+        this.serverPassword = this.resolveConnectPassword();
         this.client = createOpencodeClient({
           baseUrl: `http://localhost:${persistedPort}`,
           directory: workspaceDirectory,
@@ -949,8 +956,13 @@ export class OpencodeServerManager {
       // Set working directory to workspace root if available
       // This allows the server to access workspace files and context
       const workspaceFolder = vscode.workspace.workspaceFolders?.[0];
-      const managedPassword = this.resolveManagedPassword();
+      const managedPassword =
+        this.resolveConfiguredPassword() ?? crypto.randomBytes(24).toString("hex");
       this.serverPassword = managedPassword;
+      void this.context.globalState.update(
+        MANAGED_PASSWORD_STATE_KEY,
+        managedPassword,
+      );
       const spawnOptions: cp.SpawnOptions = {
         stdio: ["ignore", "pipe", "pipe"], // stdin ignored, stdout/stderr piped
         env: {
@@ -1166,9 +1178,17 @@ export class OpencodeServerManager {
           clientRec.path && typeof clientRec.path === "object"
             ? (clientRec.path as Record<string, unknown>)
             : null;
+        const probeRejected = (result: unknown): boolean => {
+          const rec = result as
+            | { error?: unknown; response?: { status?: number } }
+            | undefined;
+          const status = rec?.response?.status;
+          return Boolean(rec?.error) || (typeof status === "number" && status >= 400);
+        };
+
         if (pathRec && typeof pathRec.get === "function") {
-          await (pathRec.get as () => Promise<unknown>).call(pathRec);
-          return true;
+          const probe = await (pathRec.get as () => Promise<unknown>).call(pathRec);
+          return !probeRejected(probe);
         }
 
         const configRec =
@@ -1176,8 +1196,8 @@ export class OpencodeServerManager {
             ? (clientRec.config as Record<string, unknown>)
             : null;
         if (configRec && typeof configRec.get === "function") {
-          await (configRec.get as () => Promise<unknown>).call(configRec);
-          return true;
+          const probe = await (configRec.get as () => Promise<unknown>).call(configRec);
+          return !probeRejected(probe);
         }
       } catch (error) {
         log.warn("Compatibility health probe failed", { error });
@@ -1203,8 +1223,24 @@ export class OpencodeServerManager {
         // detached method loses that receiver and makes a healthy version
         // endpoint look unavailable.
         const health = (await healthFn.call(globalRec)) as
-          | { data?: { version?: unknown } }
+          | {
+              data?: { version?: unknown };
+              error?: unknown;
+              response?: { status?: number };
+            }
           | undefined;
+        const healthStatus = health?.response?.status;
+        const healthRejected =
+          Boolean(health?.error) ||
+          (typeof healthStatus === "number" && healthStatus >= 400);
+        if (healthRejected) {
+          const message = `OpenCode server health check rejected (HTTP ${healthStatus ?? "error"})`;
+          if (options?.requireHealthy) {
+            throw new Error(message);
+          }
+          log.warn(message, { error: health?.error });
+          return false;
+        }
         if (health?.data && typeof health.data.version === "string") {
           this.serverVersion = health.data.version;
           log.info(`Server version: ${this.serverVersion}`);
