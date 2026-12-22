@@ -337,6 +337,29 @@ export async function activate(context: vscode.ExtensionContext) {
       }),
     );
 
+    // Open the native VS Code Chat UI with an OpenCode session (chat sessions provider).
+    context.subscriptions.push(
+      vscode.commands.registerCommand("opencode.newNativeChat", async () => {
+        const candidates = [
+          "workbench.action.chat.openNewChatSessionExternal.opencode-chat",
+          "workbench.action.chat.openNewChatSessionInPlace.opencode-chat",
+          "workbench.action.chat.openNewChatSessionExternal",
+          "workbench.action.chat.openNewChatSessionInPlace",
+        ];
+        for (const command of candidates) {
+          try {
+            await vscode.commands.executeCommand(command);
+            return;
+          } catch {
+            // try next variant
+          }
+        }
+        vscode.window.showWarningMessage(
+          "Could not open native OpenCode chat session in this VS Code build.",
+        );
+      }),
+    );
+
     // ============================================================================
     // COMMAND: opencode.newSession
     // ============================================================================
