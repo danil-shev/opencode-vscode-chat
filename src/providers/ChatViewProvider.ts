@@ -9901,7 +9901,8 @@ export class ChatViewProvider
 
     try {
       const fetchUrl = `${baseUrl}/experimental/resource?workspace=${encodeURIComponent(workspace)}`;
-      const resp = await fetch(fetchUrl);
+      const authHeaders = this.serverManager.getAuthHeaders();
+      const resp = await fetch(fetchUrl, authHeaders ? { headers: authHeaders } : undefined);
       if (!resp.ok) return [];
 
       const body = await resp.json() as Record<string, {

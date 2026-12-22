@@ -1,7 +1,7 @@
 {
-  "name": "opencode-vscode-chryzxc",
-  "displayName": "OpenCode for VS Code",
-  "description": "OpenCode client for VS Code with streaming chat, implementation plans, subagents, diff review, sessions, quota monitoring, and managed MCP servers.",
+  "name": "opencode-vscode-chat",
+  "displayName": "OpenCode Chat (Kipr)",
+  "description": "OpenCode client for VS Code with streaming chat, implementation plans, subagents, diff review, sessions, quota monitoring, and managed MCP servers. Local Kipr fork.",
   "license": "MIT",
   "repository": {
     "type": "git",
@@ -11,26 +11,28 @@
   "bugs": {
     "url": "https://github.com/chryzxc/vscode-opencode/issues"
   },
-  "version": "0.3.8",
+  "version": "0.1.0",
   "opencodeCompatibility": {
-    "extensionVersion": "0.3.8",
+    "extensionVersion": "0.1.0",
     "sdk": {
       "package": "@opencode-ai/sdk",
-      "supportedRange": ">=1.18.0 <1.19.0",
+      "supportedRange": ">=1.18.0 <1.20.0",
       "testedVersions": [
-        "1.18.4"
+        "1.18.4",
+        "1.19.6"
       ]
     },
     "server": {
-      "supportedRange": ">=1.18.0 <1.19.0",
+      "supportedRange": ">=1.18.0 <1.20.0",
       "testedVersions": [
-        "1.18.9"
+        "1.18.9",
+        "1.19.6"
       ]
     },
     "policy": "warn"
   },
   "icon": "resources/extension-icon.png",
-  "publisher": "chryzxc",
+  "publisher": "kipr-local",
   "galleryBanner": {
     "color": "#0b1220",
     "theme": "dark"
@@ -62,7 +64,7 @@
       "activitybar": [
         {
           "id": "opencode-sidebar",
-          "title": "OpenCode",
+          "title": "OpenCode Chat",
           "icon": "resources/icon.svg"
         }
       ]
@@ -118,13 +120,13 @@
     "keybindings": [
       {
         "command": "opencode.focus",
-        "key": "ctrl+escape",
-        "mac": "cmd+escape"
+        "key": "ctrl+alt+o",
+        "mac": "cmd+alt+o"
       },
       {
         "command": "opencode.newSession",
-        "key": "ctrl+shift+escape",
-        "mac": "cmd+shift+escape"
+        "key": "ctrl+alt+shift+o",
+        "mac": "cmd+alt+shift+o"
       },
       {
         "command": "opencode.insertFileReference",
@@ -168,6 +170,11 @@
           "type": "string",
           "default": "",
           "description": "Optional absolute path to the OpenCode CLI executable when it is not visible to the VS Code extension host PATH."
+        },
+        "opencode.serverPassword": {
+          "type": "string",
+          "default": "",
+          "description": "Password for the OpenCode server (OPENCODE_SERVER_PASSWORD, basic auth user 'opencode'). Leave empty to use the OPENCODE_SERVER_PASSWORD environment variable or auto-generate a password for the managed server."
         },
         "opencode.autoStart": {
           "type": "boolean",
@@ -232,7 +239,7 @@
         },
         "opencode.autoCompact": {
           "type": "boolean",
-          "default": true,
+          "default": false,
           "description": "Automatically compact a session when context usage reaches the threshold"
         },
         "opencode.autoCompactThreshold": {
