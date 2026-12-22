@@ -1,7 +1,7 @@
 {
   "name": "opencode-vscode-chat",
-  "displayName": "OpenCode Chat (Kipr)",
-  "description": "OpenCode client for VS Code with streaming chat, implementation plans, subagents, diff review, sessions, quota monitoring, and managed MCP servers. Local Kipr fork.",
+  "displayName": "OpenCode Chat",
+  "description": "OpenCode client for VS Code with streaming chat, implementation plans, subagents, diff review, sessions, quota monitoring, and managed MCP servers.",
   "license": "MIT",
   "repository": {
     "type": "git",
