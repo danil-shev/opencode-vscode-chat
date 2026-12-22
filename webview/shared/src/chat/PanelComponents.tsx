@@ -452,6 +452,8 @@ export const StickyHeader = memo(function StickyHeader() {
   const headerContextTooltip = `${headerContextLabel} · ${(
     contextInputTokens ?? 0
   ).toLocaleString()} / ${headerContextLimit.toLocaleString()} tokens · ${headerContextPct}%`;
+  const isWorking = Boolean(globalIsProcessing) ||
+    Boolean(currentSessionId && processingSessionIds?.includes(currentSessionId));
 
   return (
     <div className="oc-header sticky top-0 z-10 flex items-center justify-between border-b border-oc-border-soft px-3 py-1.5 text-xs">
@@ -478,6 +480,17 @@ export const StickyHeader = memo(function StickyHeader() {
           />
         ) : null}
         <span className="oc-title text-sm font-medium truncate">{sessionTitle}</span>
+        {isWorking ? (
+          <span
+            className="oc-working-indicator inline-flex shrink-0 items-center gap-0.5"
+            title="OpenCode is working"
+            aria-label="OpenCode is working"
+          >
+            <span className="h-1.5 w-1.5 rounded-full bg-oc-accent animate-bounce [animation-delay:-0.3s]" />
+            <span className="h-1.5 w-1.5 rounded-full bg-oc-accent animate-bounce [animation-delay:-0.15s]" />
+            <span className="h-1.5 w-1.5 rounded-full bg-oc-accent animate-bounce" />
+          </span>
+        ) : null}
       </div>
 
       {/* Right side: Action buttons */}
@@ -2477,7 +2490,8 @@ export const InputWrapper = memo(function InputWrapper() {
     isProcessing: globalIsProcessing,
     isExecutingQueue: globalIsExecutingQueue,
     isSteering,
-    streaming,
+    streamingActive,
+    streamingInteractiveEvents,
     currentSessionId,
     processingSessionIds,
     executingQueueSessionIds,
@@ -2507,7 +2521,11 @@ export const InputWrapper = memo(function InputWrapper() {
       isProcessing: state.isProcessing,
       isExecutingQueue: state.isExecutingQueue,
       isSteering: state.isSteering,
-      streaming: state.streaming,
+      streamingActive: Boolean(state.streaming?.isActive),
+      streamingInteractiveEvents:
+        state.streaming?.isActive && Array.isArray(state.streaming.interactiveEvents)
+          ? state.streaming.interactiveEvents
+          : undefined,
       messages: state.messages,
       currentSessionId: state.currentSessionId,
       processingSessionIds: state.processingSessionIds,
@@ -2551,7 +2569,7 @@ export const InputWrapper = memo(function InputWrapper() {
   const hasLiveAssistantTurn = shouldDeferComposerSendInCurrentSession(
     currentSessionId,
     processingSessionIds,
-    Boolean(streaming?.isActive),
+    streamingActive,
     assistantTurnPending,
   );
   const [isEscapeArmed, setIsEscapeArmed] = useState(false);
@@ -2705,10 +2723,10 @@ export const InputWrapper = memo(function InputWrapper() {
     }
 
     // 2. Interactive events from currently streaming response
-    if (streaming?.isActive && Array.isArray(streaming.interactiveEvents)) {
+    if (streamingActive && Array.isArray(streamingInteractiveEvents)) {
       events = [
         ...events,
-        ...streaming.interactiveEvents.filter(
+        ...streamingInteractiveEvents.filter(
           (event) => !event.sessionID || !currentSessionId || event.sessionID === currentSessionId,
         ),
       ];
@@ -2730,7 +2748,7 @@ export const InputWrapper = memo(function InputWrapper() {
       events,
       dismissedInteractiveEventKeys,
     );
-  }, [messages, streaming, interactiveEvents, dismissedInteractiveEventKeys, currentSessionId]);
+  }, [messages, streamingActive, streamingInteractiveEvents, interactiveEvents, dismissedInteractiveEventKeys, currentSessionId]);
 
   const filteredCommands = useMemo(() => {
     if (!slashTrigger) {

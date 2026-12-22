@@ -407,11 +407,89 @@ export class ChatViewProvider
     return `sdk-todo:${sessionId}:${index}:${Math.abs(hash)}`;
   }
 
+  private deferredStreamDeltas: Array<{
+    event: any;
+    sessionId: string | undefined;
+    immediate: boolean;
+    key: string;
+  }> = [];
+  private deferredStreamFlushTimer: NodeJS.Timeout | null = null;
+
+  private getStreamDeltaCoalesceKey(event: unknown): string | undefined {
+    const rec = this.asRecord(event);
+    if (!rec || rec.type !== "message.part.delta") return undefined;
+    const props = this.asRecord(rec.properties);
+    if (!props) return undefined;
+    const field = this.firstNonEmptyString(props.field);
+    if (!field || !["text", "reasoning", "thinking"].includes(field)) return undefined;
+    const delta = typeof props.delta === "string" ? props.delta : "";
+    if (!delta) return undefined;
+    const partID = this.firstNonEmptyString(props.partID, props.partId, props.id);
+    const messageID = this.firstNonEmptyString(props.messageID, props.messageId);
+    return `${partID ?? ""}|${messageID ?? ""}|${field}`;
+  }
+
+  private flushDeferredStreamDeltas(): void {
+    if (this.deferredStreamFlushTimer) {
+      clearTimeout(this.deferredStreamFlushTimer);
+      this.deferredStreamFlushTimer = null;
+    }
+    const pending = this.deferredStreamDeltas.splice(0);
+    for (const item of pending) {
+      this.deliverStreamWebviewEvent(item.event, item.sessionId, item.immediate);
+    }
+  }
+
   private enqueueStreamWebviewEvent(
     event: unknown,
     sessionId: string | undefined,
     _flushImmediately = false,
     immediate = false,
+  ): void {
+    // Coalesce high-frequency token deltas (text/reasoning/thinking) into
+    // ~70ms batches so the webview re-renders far less while streaming.
+    if (!immediate) {
+      const key = this.getStreamDeltaCoalesceKey(event);
+      if (key) {
+        const props = (event as any).properties;
+        const delta = typeof props?.delta === "string" ? props.delta : "";
+        const last = this.deferredStreamDeltas[this.deferredStreamDeltas.length - 1];
+        if (last && last.sessionId === sessionId && last.key === key) {
+          last.event = {
+            ...last.event,
+            properties: {
+              ...last.event.properties,
+              delta: `${String(last.event.properties?.delta ?? "")}${delta}`,
+            },
+          };
+        } else {
+          this.deferredStreamDeltas.push({
+            event: structuredClone(event),
+            sessionId,
+            immediate,
+            key,
+          });
+        }
+        if (this.deferredStreamDeltas.length > 400) {
+          this.flushDeferredStreamDeltas();
+          return;
+        }
+        if (!this.deferredStreamFlushTimer) {
+          this.deferredStreamFlushTimer = setTimeout(() => {
+            this.flushDeferredStreamDeltas();
+          }, 70);
+        }
+        return;
+      }
+    }
+    this.flushDeferredStreamDeltas();
+    this.deliverStreamWebviewEvent(event, sessionId, immediate);
+  }
+
+  private deliverStreamWebviewEvent(
+    event: unknown,
+    sessionId: string | undefined,
+    immediate: boolean,
   ): void {
     // Live activity is product UI, not a deferred tape. Send every SDK event
     // immediately; the payload-size boundary below remains to protect IPC from
@@ -1986,6 +2064,7 @@ export class ChatViewProvider
     options?: { suppressSessionLoading?: boolean },
   ): Promise<void> {
     const flow = log.startFeatureFlow('LoadSession', { sessionId });
+    this.flushDeferredStreamDeltas();
     this.logger.warn("[FORK_TRACE][HOST] handleLoadSession entered", {
       sessionId,
       suppressSessionLoading: options?.suppressSessionLoading === true,
@@ -5902,6 +5981,17 @@ export class ChatViewProvider
     return mentionsFormat && mentionsUnsupported;
   }
 
+  private isStructuredOutputFormatServerSupported(): boolean {
+    const version = this.serverManager.getVersion();
+    if (!version) return true;
+    const match = /^v?(\d+)\.(\d+)/.exec(version.trim());
+    if (!match) return true;
+    const major = Number(match[1]);
+    const minor = Number(match[2]);
+    if (major > 1 || (major === 1 && minor >= 19)) return false;
+    return true;
+  }
+
   private structuredFormatValidationError(error: unknown): boolean {
     const text = JSON.stringify(error || "").toLowerCase();
     return (
@@ -6209,6 +6299,20 @@ export class ChatViewProvider
     const schema = this.getStructuredOutputFormat();
 
     if (!useStructuredOutput || this.structuredOutputMode === "disabled") {
+      return callPrompt(body as Record<string, unknown>);
+    }
+
+    // OpenCode >= 1.19 rejects rehydration of any message that persisted a
+    // `format` field (GET /session/:id/message). Fall back to plain prompts so
+    // sessions never get stuck on a non-readable message.
+    if (!this.isStructuredOutputFormatServerSupported()) {
+      if (!(this as any).structuredFormatServerWarned) {
+        (this as any).structuredFormatServerWarned = true;
+        this.logger.warn(
+          "Structured output format disabled for this OpenCode server version",
+          { serverVersion: this.serverManager.getVersion() },
+        );
+      }
       return callPrompt(body as Record<string, unknown>);
     }
 

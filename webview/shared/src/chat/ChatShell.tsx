@@ -4159,6 +4159,15 @@ function ChatContent() {
         {/* FORBIDDEN TO REMOVE: StickyHeader (token/session stats) - core UX for token visibility */}
         <StickyHeader />
 
+        {/* Animated working indicator while the agent is busy */}
+        {state.isProcessing || state.streaming?.isActive || state.isCompacting ? (
+          <div
+            className="oc-working-bar shrink-0"
+            role="progressbar"
+            aria-label="OpenCode is working"
+          />
+        ) : null}
+
         {/* In-flow notification row: it reserves space instead of obscuring the transcript. */}
         <LiveEventBanner
           sessionId={state.currentSessionId}
@@ -4366,6 +4375,18 @@ export default function ChatShell() {
     <AppProvider>
       <ChatContent />
       <style>{`
+        .oc-working-bar {
+          height: 2px;
+          width: 100%;
+          background: linear-gradient(90deg, transparent 0%, var(--oc-accent) 40%, var(--oc-accent) 60%, transparent 100%);
+          background-size: 40% 100%;
+          background-repeat: no-repeat;
+          animation: oc-working-slide 1.2s ease-in-out infinite;
+        }
+        @keyframes oc-working-slide {
+          0% { background-position: -40% 0; }
+          100% { background-position: 140% 0; }
+        }
         .file-mention-chip {
           color: #60a5fa;
           font-weight: 700;

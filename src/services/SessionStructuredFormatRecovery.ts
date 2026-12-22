@@ -23,6 +23,7 @@ export class SessionStructuredFormatRecovery {
       return false;
     }
 
+    let repairedCount = 0;
     try {
       const sql = [
         "BEGIN IMMEDIATE;",
@@ -34,20 +35,53 @@ export class SessionStructuredFormatRecovery {
         "COMMIT;",
       ].join("\n");
       const { stdout } = await execFile("sqlite3", ["-cmd", ".timeout 2000", databasePath, sql], { timeout: 5_000 });
-      const repairedCount = Number.parseInt(stdout.trim().split(/\s+/).pop() || "0", 10);
-      log.info("Recovered OpenCode session from persisted structured-output format", {
-        sessionId: sessionID,
-        databasePath,
-        repairedCount: Number.isFinite(repairedCount) ? repairedCount : 0,
-      });
-      return Number.isFinite(repairedCount) && repairedCount > 0;
+      repairedCount = Number.parseInt(stdout.trim().split(/\s+/).pop() || "0", 10);
+      if (!Number.isFinite(repairedCount)) repairedCount = 0;
     } catch (error) {
-      log.warn("Failed to recover persisted structured-output format", {
+      log.warn("sqlite3 CLI recovery unavailable; trying node:sqlite", {
         sessionId: sessionID,
         databasePath,
         error: error instanceof Error ? error.message : String(error),
       });
-      return false;
+      try {
+        repairedCount = await this.repairWithNodeSqlite(databasePath, sessionID);
+      } catch (nodeError) {
+        log.warn("Failed to recover persisted structured-output format", {
+          sessionId: sessionID,
+          databasePath,
+          error: nodeError instanceof Error ? nodeError.message : String(nodeError),
+        });
+        return false;
+      }
+    }
+    log.info("Recovered OpenCode session from persisted structured-output format", {
+      sessionId: sessionID,
+      databasePath,
+      repairedCount,
+    });
+    return repairedCount > 0;
+  }
+
+  private async repairWithNodeSqlite(databasePath: string, sessionID: string): Promise<number> {
+    const nodeRequire = typeof require === "function" ? require : undefined;
+    if (!nodeRequire) {
+      throw new Error("require() is not available for node:sqlite");
+    }
+    const mod: any = nodeRequire("node:sqlite");
+    const db = new mod.DatabaseSync(databasePath);
+    try {
+      db.exec("PRAGMA busy_timeout = 3000");
+      const stmt = db.prepare(
+        "UPDATE message SET data = json_remove(data, '$.format') WHERE session_id = ? AND json_extract(data, '$.format.type') = 'json_schema'",
+      );
+      const result = stmt.run(sessionID);
+      return Number(result?.changes ?? 0);
+    } finally {
+      try {
+        db.close();
+      } catch {
+        // ignore
+      }
     }
   }
 
