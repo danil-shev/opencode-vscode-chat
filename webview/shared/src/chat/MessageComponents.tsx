@@ -13849,7 +13849,12 @@ export const EmptyState = memo(function EmptyState({
       ? document.getElementById("root")?.dataset.opencodeIconUri
       : undefined;
 
-  const isConnecting = false;
+  const isConnecting =
+    serverStatus === "error"
+      ? false
+      : !receivedInitState ||
+        serverStatus === "starting" ||
+        serverStatus === "idle";
 
   if (isConnecting) {
     return (

@@ -931,6 +931,7 @@ export interface AppState {
   isExtendedPanelOpen: boolean;
   isQuotaPopoverOpen: boolean;
   sessionsList: Session[];
+  sessionsLoaded: boolean;
   processingSessionIds: string[];
   sessionEdits: Set<string>;
   sessionStats: SessionStats;

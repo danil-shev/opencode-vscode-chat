@@ -542,12 +542,14 @@ export const HistorySidebar = memo(function HistorySidebar() {
   const {
     isSidebarOpen,
     sessionsList,
+    sessionsLoaded,
     currentSessionId,
     processingSessionIds,
   } = useAppState(
     (state) => ({
       isSidebarOpen: state.isSidebarOpen,
       sessionsList: state.sessionsList,
+      sessionsLoaded: state.sessionsLoaded,
       currentSessionId: state.currentSessionId,
       processingSessionIds: state.processingSessionIds,
     }),
@@ -783,7 +785,26 @@ export const HistorySidebar = memo(function HistorySidebar() {
       </div>
 
       <div className="min-h-0 flex-1 overflow-y-auto overflow-x-hidden px-2 pb-3">
-        {chats.length === 0 ? (
+        {!sessionsLoaded ? (
+          <div
+            className="flex flex-col gap-1.5 px-1 pt-1"
+            aria-busy="true"
+            aria-label="Loading chats"
+          >
+            {[0, 1, 2, 3, 4, 5].map((index) => (
+              <div
+                key={index}
+                className="flex items-start gap-2 rounded-md px-2 py-2"
+              >
+                <span className="mt-0.5 h-3.5 w-3.5 shrink-0 animate-pulse rounded bg-oc-panel-hover" />
+                <span className="min-w-0 flex-1">
+                  <span className="block h-3 w-3/4 animate-pulse rounded bg-oc-panel-hover" />
+                  <span className="mt-1.5 block h-2 w-1/3 animate-pulse rounded bg-oc-panel-hover opacity-70" />
+                </span>
+              </div>
+            ))}
+          </div>
+        ) : chats.length === 0 ? (
           <div className="flex flex-col items-center justify-center gap-2 py-10 text-center">
             <MessageSquare className="h-6 w-6 oc-text-secondary opacity-70" />
             <p className="text-[11px] oc-text-secondary">

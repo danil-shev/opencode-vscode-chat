@@ -94,6 +94,7 @@ export const initialState: AppState = {
   isExtendedPanelOpen: false,
   isQuotaPopoverOpen: false,
   sessionsList: [],
+  sessionsLoaded: false,
   processingSessionIds: [],
   sessionEdits: new Set<string>(),
   sessionStats: {
@@ -3336,10 +3337,13 @@ export function appReducer(state: AppState, action: AppAction): AppState {
         assistantTurnMessageId: nextAssistantTurnMessageId,
       };
     case "SET_SESSIONS_LIST":
-      if (areSessionsListsEqual(state.sessionsList, action.payload)) {
+      if (
+        state.sessionsLoaded &&
+        areSessionsListsEqual(state.sessionsList, action.payload)
+      ) {
         return state;
       }
-      return { ...state, sessionsList: action.payload };
+      return { ...state, sessionsList: action.payload, sessionsLoaded: true };
     case "UPDATE_SESSION_TITLE": {
       const { sessionId, title } = action.payload;
       const updated = state.sessionsList.map((s) =>
