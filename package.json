@@ -11,9 +11,9 @@
   "bugs": {
     "url": "https://github.com/chryzxc/vscode-opencode/issues"
   },
-  "version": "0.3.0",
+  "version": "0.4.0",
   "opencodeCompatibility": {
-    "extensionVersion": "0.3.0",
+    "extensionVersion": "0.4.0",
     "sdk": {
       "package": "@opencode-ai/sdk",
       "supportedRange": ">=1.18.0 <1.20.0",
@@ -39,7 +39,7 @@
   },
   "type": "module",
   "engines": {
-    "vscode": "^1.85.0"
+    "vscode": "^1.150.0"
   },
   "keywords": [
     "opencode",
@@ -58,8 +58,29 @@
   "activationEvents": [
     "onStartupFinished"
   ],
+  "enabledApiProposals": [
+    "chatSessionsProvider",
+    "chatParticipantPrivate"
+  ],
   "main": "./dist/extension.cjs",
   "contributes": {
+    "chatParticipants": [
+      {
+        "id": "opencode.chat",
+        "name": "opencode",
+        "fullName": "OpenCode",
+        "description": "OpenCode coding agent",
+        "isSticky": true
+      }
+    ],
+    "chatSessions": [
+      {
+        "type": "opencode-chat",
+        "name": "OpenCode",
+        "displayName": "OpenCode",
+        "description": "OpenCode agent sessions"
+      }
+    ],
     "viewsContainers": {
       "activitybar": [
         {
@@ -302,7 +323,7 @@
     "@testing-library/react": "^16.3.2",
     "@testing-library/user-event": "^14.6.1",
     "@types/node": "^20.10.0",
-    "@types/vscode": "^1.85.0",
+    "@types/vscode": "^1.150.0",
     "@typescript-eslint/eslint-plugin": "^8.58.2",
     "@typescript-eslint/parser": "^8.58.2",
     "esbuild": "^0.28.0",

@@ -169,6 +169,18 @@ export async function activate(context: vscode.ExtensionContext) {
 
     serverManager = new OpencodeServerManager(context);
     sessionService = new SessionService(context, serverManager);
+
+    // Register OpenCode as a native VS Code chat agent (chat sessions provider).
+    try {
+      const { OpencodeChatSessions } = await import("./services/OpencodeChatSessions");
+      const opencodeChatSessions = new OpencodeChatSessions(serverManager);
+      context.subscriptions.push(opencodeChatSessions);
+      void opencodeChatSessions.register().catch((error) => {
+        log.warn("Failed to register native OpenCode chat sessions", { error });
+      });
+    } catch (error) {
+      log.warn("OpenCode native chat sessions module failed to load", { error });
+    }
     statusBarProvider = new StatusBarProvider(serverManager);
     skillManagementService = new SkillManagementService(context);
     
