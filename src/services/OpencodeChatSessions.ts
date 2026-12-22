@@ -78,10 +78,24 @@ export class OpencodeChatSessions implements vscode.Disposable {
         return;
       }
 
-      const participant: any = chatApi.createChatParticipant(
-        OPENCODE_CHAT_PARTICIPANT_ID,
-        async () => undefined,
-      );
+      // Static `contributes.chatParticipants` is deprecated; use a dynamic
+      // participant for the chat sessions provider instead.
+      const participant: any =
+        typeof chatApi.createDynamicChatParticipant === "function"
+          ? chatApi.createDynamicChatParticipant(
+              OPENCODE_CHAT_PARTICIPANT_ID,
+              {
+                name: "OpenCode",
+                publisherName: "danil-shev",
+                description: "OpenCode coding agent",
+                fullName: "OpenCode",
+              },
+              async () => undefined,
+            )
+          : chatApi.createChatParticipant(
+              OPENCODE_CHAT_PARTICIPANT_ID,
+              async () => undefined,
+            );
       debugLog("register:participant created", OPENCODE_CHAT_PARTICIPANT_ID);
       participant.iconPath = new vscode.ThemeIcon("comment-discussion");
       this.disposables.push(participant);

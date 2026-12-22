@@ -11,9 +11,9 @@
   "bugs": {
     "url": "https://github.com/chryzxc/vscode-opencode/issues"
   },
-  "version": "0.5.3",
+  "version": "0.5.4",
   "opencodeCompatibility": {
-    "extensionVersion": "0.5.3",
+    "extensionVersion": "0.5.4",
     "sdk": {
       "package": "@opencode-ai/sdk",
       "supportedRange": ">=1.18.0 <1.20.0",
@@ -65,15 +65,6 @@
   ],
   "main": "./dist/extension.cjs",
   "contributes": {
-    "chatParticipants": [
-      {
-        "id": "opencode.chat",
-        "name": "opencode",
-        "fullName": "OpenCode",
-        "description": "OpenCode coding agent",
-        "isSticky": true
-      }
-    ],
     "chatSessions": [
       {
         "type": "opencode-chat",
