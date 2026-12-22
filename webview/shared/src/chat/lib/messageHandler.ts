@@ -4,6 +4,7 @@ import { config } from '../../config';
 import type { AppAction } from './store';
 import { appReducer, hasSystemMessagePatternInText } from './store';
 import logger from './logger';
+import { isUserTyping } from './typingActivity';
 import type {
   ActivityDetail,
   ActivityDiffExcerpt,
@@ -12241,7 +12242,35 @@ export function createMessageHandler(dispatch: Dispatch<AppAction>, getState: ()
     );
   };
 
-  return (event: MessageEvent) => {
+  const deferredTypingEvents: MessageEvent[] = [];
+  let typingFlushTimer: ReturnType<typeof setTimeout> | null = null;
+  const isCoalescableDeltaPayload = (data: UnknownRecord): boolean => {
+    if (asString(data.type) !== "streamEvent") return false;
+    const ev = asRecord(data.event);
+    if (!ev || asString(ev.type) !== "message.part.delta") return false;
+    const props = asRecord(ev.properties);
+    const field = asString(props?.field);
+    return (
+      ["text", "reasoning", "thinking"].includes(field) &&
+      typeof props?.delta === "string"
+    );
+  };
+  const scheduleTypingFlush = () => {
+    if (typingFlushTimer) clearTimeout(typingFlushTimer);
+    typingFlushTimer = setTimeout(() => {
+      typingFlushTimer = null;
+      if (isUserTyping(160)) {
+        scheduleTypingFlush();
+        return;
+      }
+      const pending = deferredTypingEvents.splice(0);
+      for (const queuedEvent of pending) {
+        handleMessageEvent(queuedEvent);
+      }
+    }, 120);
+  };
+  let handleMessageEvent: (event: MessageEvent) => void;
+  handleMessageEvent = (event: MessageEvent) => {
     try {
       const data = asRecord(event.data);
       if (!data) {
@@ -12251,6 +12280,21 @@ export function createMessageHandler(dispatch: Dispatch<AppAction>, getState: ()
 
       const type = asString(data.type);
       const eventMessageId = extractEventMessageId(data);
+
+      // While the user is typing, defer high-frequency stream deltas so the
+      // composer stays responsive; they are flushed once typing pauses.
+      if (
+        type === "streamEvent" &&
+        isCoalescableDeltaPayload(data) &&
+        isUserTyping(160)
+      ) {
+        deferredTypingEvents.push(event);
+        if (deferredTypingEvents.length > 800) {
+          deferredTypingEvents.splice(0, deferredTypingEvents.length - 800);
+        }
+        scheduleTypingFlush();
+        return;
+      }
 
       // Avoid allocating and retaining the complete IPC payload when debug
       // output is filtered. This listener runs for every stream batch.
@@ -12808,18 +12852,28 @@ export function createMessageHandler(dispatch: Dispatch<AppAction>, getState: ()
             },
           });
 
-          dispatch({
-            type: "SET_CONTEXT_USAGE_PCT",
-            payload: calculateContextUsagePct(
-              getMessageInputTokens(msg),
-              getState(),
-              getMessageModelIdentity(msg),
-            ),
-          });
-          dispatch({
-            type: "SET_CONTEXT_INPUT_TOKENS",
-            payload: getMessageInputTokens(msg),
-          });
+          // Keep the last known context usage during streaming: partial
+          // assistant messages may not carry token counts yet, and resetting
+          // them to undefined makes the header ring disappear while working.
+          const messageInputTokens = getMessageInputTokens(msg);
+          if (
+            typeof messageInputTokens === "number" &&
+            Number.isFinite(messageInputTokens) &&
+            messageInputTokens > 0
+          ) {
+            dispatch({
+              type: "SET_CONTEXT_USAGE_PCT",
+              payload: calculateContextUsagePct(
+                messageInputTokens,
+                getState(),
+                getMessageModelIdentity(msg),
+              ),
+            });
+            dispatch({
+              type: "SET_CONTEXT_INPUT_TOKENS",
+              payload: messageInputTokens,
+            });
+          }
 
           const currentStateForResponse = getState();
           const currentStreaming = currentStateForResponse.streaming;
@@ -15933,4 +15987,5 @@ export function createMessageHandler(dispatch: Dispatch<AppAction>, getState: ()
       });
     }
   };
+  return handleMessageEvent;
 }

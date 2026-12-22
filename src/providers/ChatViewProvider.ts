@@ -268,6 +268,42 @@ export class ChatViewProvider
 
   /** Service for monitoring AI platform quota usage */
   private quotaService: QuotaService;
+  private quotaRefreshTimer: NodeJS.Timeout | null = null;
+  private lastQuotaRefreshAt = 0;
+
+  /** Refresh quota/balance data shortly after a request completes. */
+  private scheduleQuotaRefresh(delayMs = 0): void {
+    if (this.quotaRefreshTimer) {
+      clearTimeout(this.quotaRefreshTimer);
+      this.quotaRefreshTimer = null;
+    }
+    this.quotaRefreshTimer = setTimeout(() => {
+      this.quotaRefreshTimer = null;
+      const now = Date.now();
+      if (now - this.lastQuotaRefreshAt < 2500) return;
+      this.lastQuotaRefreshAt = now;
+      void this.quotaService.refreshQuota().catch(() => {});
+    }, Math.max(0, delayMs));
+    if (typeof (this.quotaRefreshTimer as any).unref === "function") {
+      (this.quotaRefreshTimer as any).unref();
+    }
+  }
+
+  private isQuotaRefreshTriggerEvent(event: unknown): boolean {
+    const rec = this.asRecord(event);
+    if (!rec) return false;
+    const type = typeof rec.type === "string" ? rec.type : "";
+    if (type === "session.completed" || type === "session.idle") return true;
+    if (type === "message.updated" || type === "message.completed") {
+      const props = this.asRecord(rec.properties) ?? {};
+      const info = this.asRecord(props.info) ?? {};
+      const finish = this.firstNonEmptyString(props.finish, info.finish);
+      if (finish) return true;
+      const time = this.asRecord(info.time);
+      if (time?.completed !== undefined) return true;
+    }
+    return false;
+  }
   private sessionSnapshotLoader: SessionSnapshotLoader;
   private subagentTracker: SubagentTracker;
   private readonly streamedSubtaskPartsBySessionId = new Map<string, {
@@ -509,6 +545,13 @@ export class ChatViewProvider
     sessionId: string | undefined,
     immediate: boolean,
   ): void {
+    try {
+      if (this.isQuotaRefreshTriggerEvent(event)) {
+        this.scheduleQuotaRefresh(700);
+      }
+    } catch {
+      // never let quota scheduling break event delivery
+    }
     // Live activity is product UI, not a deferred tape. Send every SDK event
     // immediately; the payload-size boundary below remains to protect IPC from
     // one oversized tool result.
@@ -5448,6 +5491,10 @@ export class ChatViewProvider
         this.externalServerRefreshTimer = null;
       }
       this.clearDeferredStreamDeltas();
+      if (this.quotaRefreshTimer) {
+        clearTimeout(this.quotaRefreshTimer);
+        this.quotaRefreshTimer = null;
+      }
       statusSubscription.dispose();
       serverErrorOutputSubscription.dispose();
       // Don't dispose the singleton tracker - it's shared
@@ -6312,6 +6359,11 @@ export class ChatViewProvider
         });
       });
 
+      // Refresh subscription limit/balance shortly after a request is accepted.
+      void promise.then(
+        () => this.scheduleQuotaRefresh(2500),
+        () => this.scheduleQuotaRefresh(2500),
+      );
       return promise;
     };
 
@@ -11481,6 +11533,10 @@ export class ChatViewProvider
       this.externalServerRefreshTimer = null;
     }
     this.clearDeferredStreamDeltas();
+    if (this.quotaRefreshTimer) {
+      clearTimeout(this.quotaRefreshTimer);
+      this.quotaRefreshTimer = null;
+    }
     // Memory fix: explicitly clear all session-keyed Maps and Sets so they
     // don't retain historical data if the provider is re-opened in the same
     // VS Code session (webview re-mount without full extension deactivation).

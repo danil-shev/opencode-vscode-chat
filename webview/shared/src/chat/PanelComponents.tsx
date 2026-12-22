@@ -57,6 +57,7 @@ import {
 } from "./lib/promptHistory";
 import { PENDING_CURRENT_SESSION_KEY } from "./lib/pendingUserMessages";
 import vscode from "./lib/vscode";
+import { noteUserTyping } from "./lib/typingActivity";
 import type {
   InteractiveEvent,
   InteractiveQuickActionsEvent,
@@ -408,6 +409,7 @@ export const StickyHeader = memo(function StickyHeader() {
     contextInputTokens,
     selectedModel,
     availableModels,
+    quotaData,
   } = useAppState(
     (state) => ({
       currentSessionId: state.currentSessionId,
@@ -421,6 +423,7 @@ export const StickyHeader = memo(function StickyHeader() {
       contextInputTokens: state.contextInputTokens,
       selectedModel: state.selectedModel,
       availableModels: state.availableModels,
+      quotaData: state.quotaData,
     }),
     shallowEqual,
   );
@@ -454,6 +457,62 @@ export const StickyHeader = memo(function StickyHeader() {
   ).toLocaleString()} / ${headerContextLimit.toLocaleString()} tokens · ${headerContextPct}%`;
   const isWorking = Boolean(globalIsProcessing) ||
     Boolean(currentSessionId && processingSessionIds?.includes(currentSessionId));
+
+  const activeQuota = (() => {
+    const providerID = (selectedModel?.providerID ?? "").toLowerCase();
+    if (!providerID || !quotaData?.platforms?.length) return null;
+    const platforms = quotaData.platforms;
+    const platform =
+      platforms.find((p) => p.platform.toLowerCase() === providerID) ??
+      (providerID === "openai"
+        ? platforms.find((p) => p.platform.toLowerCase() === "openai")
+        : undefined) ??
+      (providerID === "deepseek"
+        ? platforms.find((p) => p.platform.toLowerCase() === "deepseek")
+        : undefined);
+    if (!platform) return null;
+    const shortLabel =
+      providerID === "openai"
+        ? "GPT"
+        : providerID === "deepseek"
+          ? "DeepSeek"
+          : platform.title ?? platform.platform;
+    if (platform.status === "error" || platform.quotas.length === 0) {
+      return {
+        label: shortLabel,
+        text: "N/A",
+        title: `${shortLabel}: ${platform.error ?? "quota unavailable"}\nClick to refresh`,
+      };
+    }
+    const fullTitle = [
+      platform.title ?? platform.platform,
+      ...platform.quotas.map(
+        (q) =>
+          `${q.label}: ${q.percentLabel ?? `${Math.round(q.remainPercent)}%`}${
+            q.usedTotalDisplay ? ` (${q.usedTotalDisplay})` : ""
+          }${q.note ? ` - ${q.note}` : ""}`,
+      ),
+      "Click to refresh",
+    ].join("\n");
+    if (providerID === "deepseek") {
+      const item = platform.quotas[0];
+      const percentLabel = item.percentLabel ?? "";
+      const money = /^([\d.]+)\s*([A-Z]{3})/.exec(percentLabel);
+      const text = money
+        ? money[2] === "USD"
+          ? `$${money[1]}`
+          : `${money[1]} ${money[2]}`
+        : percentLabel || `${Math.round(item.remainPercent)}%`;
+      return { label: shortLabel, text, title: fullTitle };
+    }
+    const item =
+      platform.quotas.find((q) => /week/i.test(q.label)) ?? platform.quotas[0];
+    return {
+      label: shortLabel,
+      text: `${Math.round(item.remainPercent)}%`,
+      title: fullTitle,
+    };
+  })();
 
   return (
     <div className="oc-header sticky top-0 z-10 flex items-center justify-between border-b border-oc-border-soft px-3 py-1.5 text-xs">
@@ -495,6 +554,20 @@ export const StickyHeader = memo(function StickyHeader() {
 
       {/* Right side: Action buttons */}
       <div className="oc-header-right flex items-center gap-1">
+        {activeQuota ? (
+          <button
+            type="button"
+            className="oc-header-quota inline-flex h-7 max-w-[170px] items-center gap-1 rounded-md border border-oc-border-soft bg-oc-panel-soft px-2 text-[10px] font-medium text-oc-text-soft transition-colors hover:bg-oc-panel hover:text-oc-text"
+            title={activeQuota.title}
+            aria-label={`${activeQuota.label} quota: ${activeQuota.text}. Click to refresh.`}
+            onClick={() => vscode.postMessage({ type: "refreshQuota" })}
+          >
+            <span className="shrink-0 font-semibold text-oc-text">
+              {activeQuota.label}
+            </span>
+            <span className="truncate tabular-nums">{activeQuota.text}</span>
+          </button>
+        ) : null}
         <Button
           variant="ghost"
           size="icon"
@@ -4002,6 +4075,7 @@ export const InputWrapper = memo(function InputWrapper() {
             }
             className="oc-textarea"
             onChange={(e) => {
+              noteUserTyping();
               const nextValue = e.target.value;
               setPromptHistoryIndex(null);
               draftBeforeHistoryRef.current = null;
