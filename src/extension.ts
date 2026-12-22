@@ -27,6 +27,7 @@
 import * as vscode from "vscode";
 import { installInspectorNetworkCompatibility } from "./utils/InspectorNetworkCompatibility";
 import { OpencodeServerManager } from "./services/OpencodeServerManager";
+import { OpencodeChatSessions } from "./services/OpencodeChatSessions";
 import { SessionService } from "./services/SessionService";
 import { ChatViewProvider } from "./providers/ChatViewProvider";
 import { ModelCapabilitiesService } from "./services/ModelCapabilitiesService";
@@ -172,10 +173,9 @@ export async function activate(context: vscode.ExtensionContext) {
 
     // Register OpenCode as a native VS Code chat agent (chat sessions provider).
     try {
-      const { OpencodeChatSessions } = await import("./services/OpencodeChatSessions");
       const opencodeChatSessions = new OpencodeChatSessions(serverManager);
       context.subscriptions.push(opencodeChatSessions);
-      void opencodeChatSessions.register().catch((error) => {
+      void opencodeChatSessions.register().catch((error: unknown) => {
         log.warn("Failed to register native OpenCode chat sessions", { error });
       });
     } catch (error) {

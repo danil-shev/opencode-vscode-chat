@@ -1,11 +1,26 @@
 /// <reference path="../types/proposals/vscode.proposed.chatParticipantPrivate.d.ts" />
 /// <reference path="../types/proposals/vscode.proposed.chatSessionsProvider.d.ts" />
 import * as vscode from "vscode";
+import * as fs from "fs";
+import * as os from "os";
+import * as path from "path";
 import type { OpencodeServerManager } from "./OpencodeServerManager";
 import { createLogger } from "../utils/Logger";
 import { LoggingCategories } from "../utils/LoggingSchema";
 
 const log = createLogger(LoggingCategories.SERVER_MANAGER);
+
+const DEBUG_LOG_PATH = path.join(os.tmpdir(), "opencode-chat-sessions-debug.log");
+function debugLog(...parts: unknown[]): void {
+  try {
+    const line = `[${new Date().toISOString()}] ${parts
+      .map((p) => (typeof p === "string" ? p : JSON.stringify(p)))
+      .join(" ")}\n`;
+    fs.appendFileSync(DEBUG_LOG_PATH, line, "utf8");
+  } catch {
+    // ignore
+  }
+}
 
 export const OPENCODE_CHAT_SESSION_TYPE = "opencode-chat";
 export const OPENCODE_CHAT_PARTICIPANT_ID = "opencode.chat";
@@ -43,70 +58,88 @@ export class OpencodeChatSessions implements vscode.Disposable {
   constructor(private readonly serverManager: OpencodeServerManager) {}
 
   async register(): Promise<void> {
-    const chatApi: any = (vscode as any).chat;
-    if (!chatApi || typeof chatApi.createChatSessionItemController !== "function") {
-      log.warn("Native chat sessions API is not available in this VS Code build");
-      return;
-    }
-    if (typeof chatApi.createChatParticipant !== "function") {
-      log.warn("chat.createChatParticipant is not available");
-      return;
-    }
+    try {
+      debugLog("register:start", { apiKeys: Object.keys((vscode as any).chat ?? {}) });
+      const chatApi: any = (vscode as any).chat;
+      if (!chatApi || typeof chatApi.createChatSessionItemController !== "function") {
+        debugLog("register:no chatSessionsProvider API", {
+          hasChat: Boolean(chatApi),
+          keys: Object.keys(chatApi ?? {}),
+        });
+        log.warn("Native chat sessions API is not available in this VS Code build");
+        return;
+      }
+      if (typeof chatApi.createChatParticipant !== "function") {
+        debugLog("register:no createChatParticipant");
+        log.warn("chat.createChatParticipant is not available");
+        return;
+      }
 
-    const participant: any = chatApi.createChatParticipant(
-      OPENCODE_CHAT_PARTICIPANT_ID,
-      async () => undefined,
-    );
-    participant.iconPath = new vscode.ThemeIcon("comment-discussion");
-    this.disposables.push(participant);
-
-    const controller: any = chatApi.createChatSessionItemController(
-      OPENCODE_CHAT_SESSION_TYPE,
-      async () => {
-        await this.refreshItems();
-      },
-    );
-    controller.newChatSessionItemHandler = async (context: any) =>
-      this.createNewSession(context);
-    controller.getChatSessionInputState = async (
-      sessionResource: vscode.Uri | undefined,
-      context: any,
-    ) => {
-      await this.ensureCatalog();
-      const stored = this.sessionOptions.get(this.resourceKey(sessionResource));
-      return controller.createChatSessionInputState(
-        this.buildOptionGroups(context?.previousInputState, stored),
+      const participant: any = chatApi.createChatParticipant(
+        OPENCODE_CHAT_PARTICIPANT_ID,
+        async () => undefined,
       );
-    };
-    this.controller = controller;
-    this.disposables.push(controller);
+      debugLog("register:participant created", OPENCODE_CHAT_PARTICIPANT_ID);
+      participant.iconPath = new vscode.ThemeIcon("comment-discussion");
+      this.disposables.push(participant);
 
-    const contentProvider = {
-      provideChatSessionContent: async (resource: vscode.Uri, _token: any) =>
-        this.provideContent(resource),
-      provideHandleOptionsChange: (
-        resource: vscode.Uri,
-        updates: ReadonlyArray<{ optionId?: string; value?: string }>,
+      const controller: any = chatApi.createChatSessionItemController(
+        OPENCODE_CHAT_SESSION_TYPE,
+        async () => {
+          await this.refreshItems();
+        },
+      );
+      controller.newChatSessionItemHandler = async (context: any) =>
+        this.createNewSession(context);
+      controller.getChatSessionInputState = async (
+        sessionResource: vscode.Uri | undefined,
+        context: any,
       ) => {
-        const key = this.resourceKey(resource);
-        const current = this.sessionOptions.get(key) ?? {};
-        for (const update of updates) {
-          if (update?.optionId && typeof update.value === "string") {
-            current[update.optionId] = update.value;
-          }
-        }
-        this.sessionOptions.set(key, current);
-      },
-    };
-    const registration: any = chatApi.registerChatSessionContentProvider(
-      OPENCODE_CHAT_SESSION_TYPE,
-      contentProvider,
-      participant,
-      { supportsInterruptions: true },
-    );
-    this.disposables.push(registration);
+        await this.ensureCatalog();
+        const stored = this.sessionOptions.get(this.resourceKey(sessionResource));
+        return controller.createChatSessionInputState(
+          this.buildOptionGroups(context?.previousInputState, stored),
+        );
+      };
+      this.controller = controller;
+      this.disposables.push(controller);
+      debugLog("register:controller created", OPENCODE_CHAT_SESSION_TYPE);
 
-    void this.refreshItems();
+      const contentProvider = {
+        provideChatSessionContent: async (resource: vscode.Uri, _token: any) =>
+          this.provideContent(resource),
+        provideHandleOptionsChange: (
+          resource: vscode.Uri,
+          updates: ReadonlyArray<{ optionId?: string; value?: string }>,
+        ) => {
+          const key = this.resourceKey(resource);
+          const current = this.sessionOptions.get(key) ?? {};
+          for (const update of updates) {
+            if (update?.optionId && typeof update.value === "string") {
+              current[update.optionId] = update.value;
+            }
+          }
+          this.sessionOptions.set(key, current);
+        },
+      };
+      const registration: any = chatApi.registerChatSessionContentProvider(
+        OPENCODE_CHAT_SESSION_TYPE,
+        contentProvider,
+        participant,
+        { supportsInterruptions: true },
+      );
+      this.disposables.push(registration);
+      debugLog("register:provider registered", OPENCODE_CHAT_SESSION_TYPE);
+
+      void this.refreshItems();
+    } catch (error) {
+      debugLog(
+        "register:error",
+        error instanceof Error ? error.message : String(error),
+        error instanceof Error ? error.stack : "",
+      );
+      throw error;
+    }
   }
 
   private resourceKey(resource: vscode.Uri | undefined): string {
