@@ -540,6 +540,16 @@ export class OpencodeAgentHost implements vscode.Disposable {
     };
   }
 
+  private workingDirectoryUris(): string[] {
+    const dir = this.serverManager.getWorkspaceDirectory();
+    if (!dir) return [];
+    try {
+      return [vscode.Uri.file(dir).toString()];
+    } catch {
+      return [];
+    }
+  }
+
   private rootState(): any {
     return {
       agents: [
@@ -548,12 +558,14 @@ export class OpencodeAgentHost implements vscode.Disposable {
           displayName: "OpenCode",
           description: "OpenCode coding agent",
           models: this.models,
+          protectedResources: [],
         },
       ],
     };
   }
 
   private buildSummary(session: HostSession): any {
+    const workingDirectories = this.workingDirectoryUris();
     return {
       resource: session.resource,
       provider: PROVIDER_ID,
@@ -561,6 +573,7 @@ export class OpencodeAgentHost implements vscode.Disposable {
       status: statusIdle(),
       createdAt: iso(session.createdAt),
       modifiedAt: iso(session.updatedAt),
+      ...(workingDirectories.length > 0 ? { workingDirectories } : {}),
       chats: [
         {
           resource: session.chatResource,
@@ -573,12 +586,14 @@ export class OpencodeAgentHost implements vscode.Disposable {
   }
 
   private buildSessionState(session: HostSession): any {
+    const workingDirectories = this.workingDirectoryUris();
     return {
       resource: session.resource,
       provider: PROVIDER_ID,
       title: session.title,
       status: session.working ? statusBusy() : statusIdle(),
       lifecycle: "ready",
+      ...(workingDirectories.length > 0 ? { workingDirectories } : {}),
       activeClients: [],
       chats: [
         {
@@ -626,6 +641,7 @@ export class OpencodeAgentHost implements vscode.Disposable {
       title,
       status: statusIdle(),
       modifiedAt: iso(updatedAt),
+      origin: { kind: "user" },
       turns: [],
     };
     this.sessions.set(resource, session);
