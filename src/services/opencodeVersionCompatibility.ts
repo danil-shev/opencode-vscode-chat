@@ -12,16 +12,18 @@ export interface CompatibilityResult {
   message: string;
 }
 
+export const BUNDLED_SDK_VERSION = "1.18.4";
+
 export const OPENCODE_COMPATIBILITY = {
-  extensionVersion: "0.3.3",
+  extensionVersion: "0.1.0",
   sdk: {
     package: "@opencode-ai/sdk",
-    supportedRange: ">=1.18.0 <1.19.0",
-    testedVersions: ["1.18.4"],
+    supportedRange: ">=1.18.0 <1.20.0",
+    testedVersions: ["1.18.4", "1.19.6"],
   },
   server: {
-    supportedRange: ">=1.18.0 <1.19.0",
-    testedVersions: ["1.18.9"],
+    supportedRange: ">=1.18.0 <1.20.0",
+    testedVersions: ["1.18.9", "1.19.6"],
   },
   policy: "warn" as const,
 };
@@ -133,5 +135,5 @@ export function detectInstalledOpencodeSdkVersion(): string | undefined {
     }
   }
 
-  return undefined;
+  return BUNDLED_SDK_VERSION;
 }

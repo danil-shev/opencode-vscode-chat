@@ -59,6 +59,7 @@ import * as net from "net";
 import * as fs from "fs";
 import * as os from "os";
 import * as path from "path";
+import * as crypto from "crypto";
 import { createOpencodeClient, OpencodeClient } from "@opencode-ai/sdk/v2";
 import { createLogger } from "../utils/Logger";
 import { LoggingCategories } from "../utils/LoggingSchema";
@@ -156,6 +157,33 @@ export class OpencodeServerManager {
   private hasCheckedSdkCompatibility = false;
   private opencodeBinaryPath: string | undefined;
 
+  /** Password used for Basic auth against the OpenCode server (OPENCODE_SERVER_PASSWORD) */
+  private serverPassword: string | undefined;
+
+  private resolveConfiguredPassword(): string | undefined {
+    const configured = vscode.workspace
+      .getConfiguration("opencode")
+      .get<string>("serverPassword", "")
+      .trim();
+    if (configured) return configured;
+    const fromEnv = process.env.OPENCODE_SERVER_PASSWORD?.trim();
+    return fromEnv || undefined;
+  }
+
+  private resolveManagedPassword(): string {
+    return this.resolveConfiguredPassword() ?? crypto.randomBytes(24).toString("hex");
+  }
+
+  /** Headers for direct HTTP calls (health, fetch, resources) against the server. */
+  public getAuthHeaders(): Record<string, string> | undefined {
+    const password = this.serverPassword ?? this.resolveConfiguredPassword();
+    if (!password) return undefined;
+    const username = process.env.OPENCODE_SERVER_USERNAME?.trim() || "opencode";
+    return {
+      Authorization: `Basic ${Buffer.from(`${username}:${password}`).toString("base64")}`,
+    };
+  }
+
   /** Current server status (for state machine) */
   private _status: ServerStatus = "idle";
 
@@ -223,6 +251,7 @@ export class OpencodeServerManager {
     }
 
     this.client = null;
+    this.serverPassword = undefined;
     this.port = 0;
     void this.persistManagedPort(0);
     this.setStatus("idle");
@@ -692,9 +721,11 @@ export class OpencodeServerManager {
             workspaceDirectory,
           });
         }
+        this.serverPassword = this.resolveConfiguredPassword();
         this.client = createOpencodeClient({
           baseUrl: `http://localhost:${configuredPort}`,
           directory: workspaceDirectory,
+          headers: this.getAuthHeaders(),
         });
 
         this.port = configuredPort;
@@ -741,9 +772,11 @@ export class OpencodeServerManager {
           });
         }
 
+        this.serverPassword = this.resolveConfiguredPassword();
         this.client = createOpencodeClient({
           baseUrl: `http://localhost:${persistedPort}`,
           directory: workspaceDirectory,
+          headers: this.getAuthHeaders(),
         });
         this.port = persistedPort;
         log.serverEvent("connect", {
@@ -916,8 +949,15 @@ export class OpencodeServerManager {
       // Set working directory to workspace root if available
       // This allows the server to access workspace files and context
       const workspaceFolder = vscode.workspace.workspaceFolders?.[0];
+      const managedPassword = this.resolveManagedPassword();
+      this.serverPassword = managedPassword;
       const spawnOptions: cp.SpawnOptions = {
         stdio: ["ignore", "pipe", "pipe"], // stdin ignored, stdout/stderr piped
+        env: {
+          ...process.env,
+          OPENCODE_SERVER_PASSWORD: managedPassword,
+          OPENCODE_SERVER_USERNAME: "opencode",
+        },
       };
 
       if (workspaceFolder && workspaceFolder.uri.scheme === "file") {
@@ -1077,6 +1117,7 @@ export class OpencodeServerManager {
       // Keep the SDK on the same loopback host used by connectivity checks.
       baseUrl: `http://${LOOPBACK_HOST}:${this.port}`,
       directory: workspaceDirectory,
+      headers: this.getAuthHeaders(),
     });
 
     log.info("Connected to OpenCode server", { port: this.port });

@@ -13909,7 +13909,12 @@ export const EmptyState = memo(function EmptyState({
           </svg>
         </div>
         <div className="oc-empty-copy">
-          <p className="oc-empty-subtitle">Ready to build?</p>
+          <p
+            className="oc-empty-subtitle"
+            style={{ fontSize: 20, fontWeight: 600, opacity: 0.95 }}
+          >
+            What are we building?
+          </p>
         </div>
       </div>
 

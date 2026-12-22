@@ -16,6 +16,7 @@ import {
   History,
   Loader2,
   Lock,
+  Menu,
   MessageSquare,
   MoreHorizontal,
   Plus,
@@ -399,6 +400,7 @@ export const StickyHeader = memo(function StickyHeader() {
     currentSessionId,
     isSessionModalOpen,
     isExtendedPanelOpen,
+    isSidebarOpen,
     isProcessing: globalIsProcessing,
     processingSessionIds,
     sessionsList,
@@ -411,6 +413,7 @@ export const StickyHeader = memo(function StickyHeader() {
       currentSessionId: state.currentSessionId,
       isSessionModalOpen: state.isSessionModalOpen,
       isExtendedPanelOpen: state.isExtendedPanelOpen,
+      isSidebarOpen: state.isSidebarOpen,
       isProcessing: state.isProcessing,
       processingSessionIds: state.processingSessionIds,
       sessionsList: state.sessionsList,
@@ -452,8 +455,20 @@ export const StickyHeader = memo(function StickyHeader() {
 
   return (
     <div className="oc-header sticky top-0 z-10 flex items-center justify-between border-b border-oc-border-soft px-3 py-1.5 text-xs">
-      {/* Left side: Context indicator + Session title */}
+      {/* Left side: Chats menu + Context indicator + Session title */}
       <div className={`oc-header-left flex items-center min-w-0 ${hasContextUsage ? "gap-2" : "gap-0"}`}>
+        <Button
+          variant="ghost"
+          size="icon"
+          className="oc-menu-btn h-7 w-7"
+          title="Chats"
+          aria-label="Open chats sidebar"
+          onClick={() =>
+            dispatch({ type: "SET_SIDEBAR_OPEN", payload: !isSidebarOpen })
+          }
+        >
+          <Menu className="h-3.5 w-3.5" />
+        </Button>
         {hasContextUsage ? (
           <CircularProgress
             pct={headerContextPct}
@@ -516,60 +531,330 @@ export const StickyHeader = memo(function StickyHeader() {
 export const HistorySidebar = memo(function HistorySidebar() {
   const {
     isSidebarOpen,
+    sessionsList,
+    currentSessionId,
+    processingSessionIds,
   } = useAppState(
-    (state) => ({ isSidebarOpen: state.isSidebarOpen }),
+    (state) => ({
+      isSidebarOpen: state.isSidebarOpen,
+      sessionsList: state.sessionsList,
+      currentSessionId: state.currentSessionId,
+      processingSessionIds: state.processingSessionIds,
+    }),
     shallowEqual,
   );
   const dispatch = useAppDispatch();
+  const [query, setQuery] = useState("");
+  const [editingSessionId, setEditingSessionId] = useState<string | null>(null);
+  const [draftTitle, setDraftTitle] = useState("");
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const inputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
-    if (isSidebarOpen) {
-      // Could add focus management here if needed
+    if (editingSessionId && inputRef.current) {
+      inputRef.current.focus();
+      inputRef.current.select();
+    }
+  }, [editingSessionId]);
+
+  useEffect(() => {
+    if (!isSidebarOpen) {
+      setQuery("");
+      setConfirmDeleteId(null);
+      setEditingSessionId(null);
     }
   }, [isSidebarOpen]);
 
+  const chats = useMemo(() => {
+    const ids = new Set(sessionsList.map((session) => session.id));
+    const topLevel = sessionsList.filter((session) => {
+      const parentId = session.parentSessionId?.trim();
+      if (!parentId) return true;
+      if (parentId === session.id) return true;
+      return !ids.has(parentId);
+    });
+    const base = topLevel.length > 0 ? topLevel : sessionsList;
+    const sorted = [...base].sort(
+      (a, b) => (b.createdAt ?? 0) - (a.createdAt ?? 0),
+    );
+    const q = query.trim().toLowerCase();
+    if (!q) return sorted;
+    return sorted.filter((session) =>
+      (session.title || "New chat").toLowerCase().includes(q),
+    );
+  }, [sessionsList, query]);
+
+  function relativeSessionTime(ts: number | undefined): string {
+    if (!ts) return "";
+    const now = Date.now();
+    const diff = now - ts;
+    const minute = 60_000;
+    const hour = 60 * minute;
+    const day = 24 * hour;
+    if (diff < minute) return "Just now";
+    if (diff < hour) return `${Math.round(diff / minute)}m ago`;
+    if (diff < day) return `${Math.round(diff / hour)}h ago`;
+    if (diff < 7 * day) {
+      const days = Math.round(diff / day);
+      return days === 1 ? "Yesterday" : `${days}d ago`;
+    }
+    return new Date(ts).toLocaleDateString(undefined, {
+      month: "short",
+      day: "numeric",
+    });
+  }
+
+  function fullSessionDateTime(ts: number | undefined): string {
+    if (!ts) return "";
+    return new Date(ts).toLocaleString(undefined, {
+      month: "short",
+      day: "numeric",
+      year: "numeric",
+      hour: "numeric",
+      minute: "2-digit",
+    });
+  }
+
+  const handleCreateSession = () => {
+    vscode.postMessage({ type: "createSession" });
+    dispatch({ type: "SET_SIDEBAR_OPEN", payload: false });
+  };
+
+  const handleSwitchSession = (sessionId: string, title: string) => {
+    dispatch({ type: "SET_SESSION_ID", payload: sessionId });
+    dispatch({
+      type: "START_SESSION_LOADING",
+      payload: { sessionId, title },
+    });
+    vscode.postMessage({ type: "switchSession", sessionId });
+    dispatch({ type: "SET_SIDEBAR_OPEN", payload: false });
+  };
+
+  const handleStartEdit = (sessionId: string, title: string) => {
+    setEditingSessionId(sessionId);
+    setDraftTitle(title || "");
+    setConfirmDeleteId(null);
+  };
+
+  const handleSaveEdit = () => {
+    if (draftTitle.trim() && editingSessionId) {
+      vscode.postMessage({
+        type: "renameSession",
+        sessionId: editingSessionId,
+        newTitle: draftTitle.trim(),
+      });
+    }
+    setEditingSessionId(null);
+    setDraftTitle("");
+  };
+
+  const handleCancelEdit = () => {
+    setEditingSessionId(null);
+    setDraftTitle("");
+  };
+
+  const handleEditKeyDown = (e: React.KeyboardEvent) => {
+    if (e.key === "Enter") handleSaveEdit();
+    else if (e.key === "Escape") handleCancelEdit();
+  };
+
+  const handleDeleteConfirm = (sessionId: string) => {
+    vscode.postMessage({ type: "deleteSession", sessionId });
+    setConfirmDeleteId(null);
+  };
+
   return (
     <aside
-      className={`oc-history-sidebar absolute bottom-0 left-0 top-0 z-20 flex w-[280px] flex-col border-r border-oc-border bg-oc-bg-soft transition-transform duration-200 ease-in-out ${isSidebarOpen ? "translate-x-0" : "-translate-x-full"
+      className={`oc-history-sidebar absolute bottom-0 left-0 top-0 z-30 flex w-[290px] flex-col border-r border-oc-border bg-oc-bg-soft transition-transform duration-200 ease-in-out ${isSidebarOpen ? "translate-x-0" : "-translate-x-full"
         }`}
       style={{ boxShadow: isSidebarOpen ? "4px 0 24px rgba(0,0,0,0.18)" : "none" }}
+      aria-hidden={!isSidebarOpen}
     >
-      <div className="flex shrink-0 items-center justify-between px-3.5 pt-3.5 pb-2">
-        <div className="flex items-center gap-2">
-          <History className="h-3.5 w-3.5 text-oc-accent" />
-          <span className="text-[11px] font-semibold uppercase tracking-[0.12em] oc-text-secondary">
-            History
-          </span>
-        </div>
+      <div className="flex shrink-0 items-center justify-between px-3 pb-1.5 pt-3">
+        <span className="text-[12px] font-semibold tracking-wide text-oc-text">
+          OpenCode
+        </span>
         <button
           type="button"
           className="flex h-6 w-6 items-center justify-center rounded-md oc-text-secondary transition-colors hover:bg-oc-border hover:text-oc-text"
-          aria-label="Close history sidebar"
+          aria-label="Close chats"
+          title="Close chats"
           onClick={() => dispatch({ type: "SET_SIDEBAR_OPEN", payload: false })}
         >
           <X className="h-3.5 w-3.5" />
         </button>
       </div>
 
-      <div className="mx-3 mb-1 h-px bg-oc-border" />
+      <div className="shrink-0 px-2 pb-1">
+        <button
+          type="button"
+          onClick={handleCreateSession}
+          className="flex w-full items-center gap-2 rounded-lg border border-oc-border bg-oc-panel px-2.5 py-2 text-left text-[12px] font-medium text-oc-text transition-colors hover:border-oc-border-strong hover:bg-oc-panel-hover"
+        >
+          <Plus className="h-3.5 w-3.5 oc-text-secondary" />
+          New chat
+        </button>
+      </div>
 
-      <div className="flex-1 min-h-0 overflow-y-auto px-2 pb-2 pt-1">
-        <div className="flex flex-col items-center justify-center gap-3 py-10 text-center">
-          <History className="h-8 w-8 text-[var(--oc-text-secondary)] opacity-80" />
-          <p className="text-[11px] oc-text-secondary">Session management moved</p>
-          <p className="text-[10px] oc-text-secondary opacity-70">
-            Use the session modal to switch, create, or manage sessions
-          </p>
-          <button
-            type="button"
-            className="oc-accent-soft-action mt-2 rounded-md px-3 py-1.5 text-[11px] font-semibold transition-all"
-            onClick={() => {
-              vscode.postMessage({ type: "openSessionModal" });
-            }}
-          >
-            Open Sessions
-          </button>
+      <div className="shrink-0 px-2 pb-0.5 pt-1">
+        <div className="flex items-center gap-1.5 rounded-md border border-transparent px-2 py-1.5 transition-colors focus-within:border-oc-border focus-within:bg-oc-panel">
+          <Search className="h-3.5 w-3.5 shrink-0 oc-text-secondary" />
+          <input
+            type="text"
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            placeholder="Search chats"
+            aria-label="Search chats"
+            className="min-w-0 flex-1 bg-transparent text-[12px] text-foreground outline-none placeholder:text-oc-text-soft"
+          />
+          {query ? (
+            <button
+              type="button"
+              aria-label="Clear search"
+              className="flex h-4 w-4 items-center justify-center rounded oc-text-secondary hover:text-foreground"
+              onClick={() => setQuery("")}
+            >
+              <X className="h-2.5 w-2.5" />
+            </button>
+          ) : null}
         </div>
+      </div>
+
+      <div className="flex shrink-0 items-center justify-between px-3 pb-1 pt-2 text-[10px] font-semibold uppercase tracking-[0.1em] oc-text-secondary opacity-70">
+        <span>Chats</span>
+        {sessionsList.length > 0 ? (
+          <span className="tabular-nums opacity-80">{sessionsList.length}</span>
+        ) : null}
+      </div>
+
+      <div className="min-h-0 flex-1 overflow-y-auto overflow-x-hidden px-2 pb-3">
+        {chats.length === 0 ? (
+          <div className="flex flex-col items-center justify-center gap-2 py-10 text-center">
+            <MessageSquare className="h-6 w-6 oc-text-secondary opacity-70" />
+            <p className="text-[11px] oc-text-secondary">
+              {query.trim() ? "No chats match" : "No chats yet"}
+            </p>
+          </div>
+        ) : (
+          chats.map((session) => {
+            const isActive = session.id === currentSessionId;
+            const isProcessing = processingSessionIds?.includes(session.id) || false;
+            const isEditing = editingSessionId === session.id;
+            const isConfirmingDelete = confirmDeleteId === session.id;
+            return (
+              <div key={session.id} className="group relative mb-0.5">
+                {isEditing ? (
+                  <div className="flex items-center gap-1 rounded-md border border-oc-accent bg-oc-accent-soft px-2 py-1.5">
+                    <input
+                      ref={inputRef}
+                      type="text"
+                      value={draftTitle}
+                      onChange={(e) => setDraftTitle(e.target.value)}
+                      onKeyDown={handleEditKeyDown}
+                      onBlur={handleSaveEdit}
+                      className="min-w-0 flex-1 bg-transparent text-[12px] text-foreground outline-none"
+                      placeholder="Chat title..."
+                    />
+                    <button
+                      type="button"
+                      title="Save"
+                      className="flex h-5 w-5 items-center justify-center rounded text-oc-accent transition-colors hover:bg-oc-accent hover:text-white"
+                      onClick={handleSaveEdit}
+                    >
+                      <Check className="h-3 w-3" />
+                    </button>
+                    <button
+                      type="button"
+                      title="Cancel"
+                      className="flex h-5 w-5 items-center justify-center rounded oc-text-secondary transition-colors hover:bg-oc-border"
+                      onClick={handleCancelEdit}
+                    >
+                      <X className="h-3 w-3" />
+                    </button>
+                  </div>
+                ) : isConfirmingDelete ? (
+                  <div className="flex flex-wrap items-center gap-1.5 rounded-md border border-red-500/30 bg-red-500/10 px-2 py-1.5">
+                    <span className="min-w-0 flex-1 text-[11px] text-red-200">
+                      Delete chat?
+                    </span>
+                    <button
+                      type="button"
+                      className="shrink-0 rounded border border-red-500/40 bg-red-500/15 px-2 py-0.5 text-[10px] font-medium text-red-200 transition-colors hover:bg-red-500/25 hover:text-red-100"
+                      onClick={() => handleDeleteConfirm(session.id)}
+                    >
+                      Delete
+                    </button>
+                    <button
+                      type="button"
+                      className="shrink-0 rounded px-1.5 py-0.5 text-[10px] oc-text-secondary transition-colors hover:bg-oc-border"
+                      onClick={() => setConfirmDeleteId(null)}
+                    >
+                      Cancel
+                    </button>
+                  </div>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      handleSwitchSession(session.id, session.title || "New chat")
+                    }
+                    title={fullSessionDateTime(session.createdAt)}
+                    className={`flex w-full items-start gap-2 rounded-md px-2 py-2 pr-12 text-left transition-colors ${isActive ? "bg-oc-panel-hover" : "hover:bg-oc-panel"
+                      }`}
+                  >
+                    <MessageSquare
+                      className={`mt-0.5 h-3.5 w-3.5 shrink-0 ${isActive ? "text-oc-accent" : "oc-text-secondary"}`}
+                    />
+                    <span className="min-w-0 flex-1">
+                      <span className="block truncate text-[12px] font-medium text-oc-text">
+                        {session.title || "New chat"}
+                      </span>
+                      <span className="mt-0.5 flex items-center gap-1.5 text-[10px] oc-text-secondary opacity-75">
+                        {isProcessing ? (
+                          <span className="inline-flex items-center gap-1 text-oc-accent">
+                            <Loader2 className="h-2.5 w-2.5 animate-spin" />
+                            Working
+                          </span>
+                        ) : (
+                          relativeSessionTime(session.createdAt)
+                        )}
+                      </span>
+                    </span>
+                  </button>
+                )}
+                {!isEditing && !isConfirmingDelete ? (
+                  <span className="absolute right-1.5 top-1.5 hidden items-center gap-0.5 group-hover:flex">
+                    <button
+                      type="button"
+                      title="Rename chat"
+                      aria-label="Rename chat"
+                      className="flex h-5 w-5 items-center justify-center rounded oc-text-secondary transition-colors hover:bg-oc-border hover:text-oc-text"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        handleStartEdit(session.id, session.title || "");
+                      }}
+                    >
+                      <Edit className="h-3 w-3" />
+                    </button>
+                    <button
+                      type="button"
+                      title="Delete chat"
+                      aria-label="Delete chat"
+                      className="flex h-5 w-5 items-center justify-center rounded oc-text-secondary transition-colors hover:bg-oc-border hover:text-red-300"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setConfirmDeleteId(session.id);
+                        setEditingSessionId(null);
+                      }}
+                    >
+                      <Trash2 className="h-3 w-3" />
+                    </button>
+                  </span>
+                ) : null}
+              </div>
+            );
+          })
+        )}
       </div>
     </aside>
   );
