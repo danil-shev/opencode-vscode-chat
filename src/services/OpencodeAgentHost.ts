@@ -204,11 +204,13 @@ export class OpencodeAgentHost implements vscode.Disposable {
 
   private send(socket: WebSocket, payload: unknown): void {
     try {
-      if (socket.readyState === WebSocket.OPEN) {
-        socket.send(JSON.stringify(payload));
+      if (socket.readyState !== WebSocket.OPEN) {
+        debugLog("send:not-open", socket.readyState);
+        return;
       }
-    } catch {
-      // ignore
+      socket.send(JSON.stringify(payload));
+    } catch (error) {
+      debugLog("send:error", error instanceof Error ? error.message : String(error));
     }
   }
 
@@ -223,9 +225,12 @@ export class OpencodeAgentHost implements vscode.Disposable {
     const hasId = typeof message.id === "number" || typeof message.id === "string";
     try {
       if (hasId && typeof message.method === "string") {
-        debugLog("rpc:request", String(message.method));
+        debugLog("rpc:request", String(message.method), message.id);
         const result = await this.handleCommand(socket, message.method, message.params ?? {});
         this.send(socket, { jsonrpc: "2.0", id: message.id, result: result ?? null });
+        if (message.method !== "ping") {
+          debugLog("rpc:response", String(message.method), message.id);
+        }
       } else if (typeof message.method === "string") {
         await this.handleNotification(socket, message.method, message.params ?? {});
       }
@@ -325,12 +330,17 @@ export class OpencodeAgentHost implements vscode.Disposable {
         return null;
       }
       case "listSessions": {
-        await this.refreshSessions(true);
+        debugLog("listSessions:start", { sessions: this.sessions.size });
+        // Use the session cache already refreshed by initialize; avoid a
+        // blocking network round-trip here (it can hang the host handshake).
+        await this.refreshSessions(false);
         const items = Array.from(this.sessions.values())
           .sort((a, b) => b.updatedAt - a.updatedAt)
           .map((s) => this.buildSummary(s));
         const limit = typeof params.limit === "number" && params.limit > 0 ? params.limit : undefined;
-        return { items: limit ? items.slice(0, limit) : items };
+        const result = { items: limit ? items.slice(0, limit) : items };
+        debugLog("listSessions:done", { count: result.items.length });
+        return result;
       }
       case "fetchTurns":
         return {};
