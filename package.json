@@ -11,9 +11,9 @@
   "bugs": {
     "url": "https://github.com/chryzxc/vscode-opencode/issues"
   },
-  "version": "0.4.4",
+  "version": "0.4.5",
   "opencodeCompatibility": {
-    "extensionVersion": "0.4.4",
+    "extensionVersion": "0.4.5",
     "sdk": {
       "package": "@opencode-ai/sdk",
       "supportedRange": ">=1.18.0 <1.20.0",
@@ -340,6 +340,7 @@
     "typescript": "^5.3.2"
   },
   "dependencies": {
+    "@microsoft/agent-host-protocol": "^1.1.0",
     "@opencode-ai/sdk": "1.18.4",
     "ajv": "^8.20.0",
     "ajv-formats": "^3.0.1",
@@ -347,7 +348,8 @@
     "highlight.js": "^11.11.1",
     "marked": "^17.0.1",
     "simple-git": "^3.33.0",
-    "vscode-file-theme-processor": "^1.0.8"
+    "vscode-file-theme-processor": "^1.0.8",
+    "ws": "^8.23.4"
   },
   "overrides": {
     "fast-uri": "^3.1.5"

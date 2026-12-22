@@ -3454,7 +3454,7 @@ function ChatContent() {
   // Uses the new isLoadingSession state which is set during session switches
   // Note: We don't check if loadingSessionId === currentSessionId because during
   // the transition, currentSessionId hasn't been updated yet (timing issue)
-  const isSwitchingSession = false;
+  const isSwitchingSession = state.isLoadingSession;
   const isConnecting = false;
 
   if (isConnecting) {
