@@ -12491,6 +12491,17 @@ export function createMessageHandler(dispatch: Dispatch<AppAction>, getState: ()
           dispatchContextUsageFromMessages(dispatch, getState(), getState().messages);
           break;
         }
+        case "selectedModelChanged": {
+          const providerID = asString(data.providerID);
+          const modelID = asString(data.modelID);
+          if (providerID && modelID) {
+            dispatch({
+              type: "SET_SELECTED_MODEL",
+              payload: { providerID, modelID },
+            });
+          }
+          break;
+        }
         case "agentsList": {
           const agents = asArray(
             data.agents,

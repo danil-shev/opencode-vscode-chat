@@ -2246,7 +2246,29 @@ export class ChatViewProvider
    * Delegates to ModelAndAgentManager module
    */
   private async handleGetModels(): Promise<ChatModelOption[]> {
-    return this.modelAndAgentManager.handleGetModels();
+    const models = await this.modelAndAgentManager.handleGetModels();
+    this.syncSelectedModelFromManager();
+    return models;
+  }
+
+  /**
+   * Keep the provider's selectedModel copy aligned with the model inherited
+   * from OpenCode config (agent.*.model / default model) and notify the webview.
+   */
+  private syncSelectedModelFromManager(): void {
+    const managerSelection = this.modelAndAgentManager.getSelectedModel();
+    if (!managerSelection?.providerID || !managerSelection?.modelID) return;
+    const changed =
+      this.selectedModel?.providerID !== managerSelection.providerID ||
+      this.selectedModel?.modelID !== managerSelection.modelID;
+    if (!changed) return;
+    this.selectedModel = { ...managerSelection };
+    this.view?.webview.postMessage({
+      type: "selectedModelChanged",
+      providerID: managerSelection.providerID,
+      modelID: managerSelection.modelID,
+      providerName: managerSelection.providerName,
+    });
   }
 
   /**
@@ -4065,6 +4087,7 @@ export class ChatViewProvider
         case "setAgent": {
           const oldAgent = this.selectedAgent;
           this.selectedAgent = message.agent;
+          this.modelAndAgentManager.setSelectedAgent(message.agent);
 
           this.logger.logStateChange(
             'selected-agent',
@@ -4077,6 +4100,48 @@ export class ChatViewProvider
             fromAgent: oldAgent,
             toAgent: message.agent,
           });
+
+          // Follow OpenCode agent model configuration: switching agent selects
+          // that agent's configured model (agent.<name>.model), like the TUI.
+          const agentModel = this.modelAndAgentManager.getConfiguredModelForAgent(
+            message.agent,
+          );
+          if (
+            agentModel &&
+            (this.selectedModel?.providerID !== agentModel.providerID ||
+              this.selectedModel?.modelID !== agentModel.modelID)
+          ) {
+            const knownModels = this.modelAndAgentManager.getAvailableModels();
+            const match = knownModels.find(
+              (m) =>
+                m.providerID === agentModel.providerID &&
+                m.modelID === agentModel.modelID,
+            );
+            this.selectedModel = {
+              providerID: agentModel.providerID,
+              modelID: agentModel.modelID,
+              providerName: match?.providerName || agentModel.providerID,
+            };
+            await this.modelAndAgentManager.setSelectedModel(this.selectedModel);
+            await this.context.globalState.update("selectedModel", this.selectedModel);
+            if (this.currentSessionId) {
+              await this.persistSessionSettings(this.currentSessionId, {
+                providerID: this.selectedModel.providerID,
+                modelID: this.selectedModel.modelID,
+              });
+            }
+            this.view?.webview.postMessage({
+              type: "selectedModelChanged",
+              providerID: this.selectedModel.providerID,
+              modelID: this.selectedModel.modelID,
+              providerName: this.selectedModel.providerName,
+            });
+            this.logger.info("Inherited model for selected agent", {
+              agent: message.agent,
+              providerID: this.selectedModel.providerID,
+              modelID: this.selectedModel.modelID,
+            });
+          }
 
           if (this.currentSessionId) {
             await this.persistSessionSettings(this.currentSessionId, {

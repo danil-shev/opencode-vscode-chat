@@ -22,6 +22,7 @@ export class ModelAndAgentManager {
   private availableModels: ChatModelOption[] = [];
   private persistedModelList: ChatModelOption[] = [];
   private selectedAgent?: string;
+  private agentConfiguredModels = new Map<string, { providerID: string; modelID: string }>();
   private modelsFetchPromise: Promise<ChatModelOption[]> | null = null;
   private commandCatalog: ChatSlashCommand[] = [];
   private commandCatalogFetchedAt = 0;
@@ -157,6 +158,77 @@ export class ModelAndAgentManager {
    */
   setSelectedAgent(agent: string | undefined): void {
     this.selectedAgent = agent;
+  }
+
+  private parseConfiguredModelRef(
+    value: unknown,
+  ): { providerID: string; modelID: string } | undefined {
+    if (typeof value === "string") {
+      const trimmed = value.trim();
+      const slash = trimmed.indexOf("/");
+      if (slash <= 0 || slash === trimmed.length - 1) return undefined;
+      return {
+        providerID: trimmed.slice(0, slash),
+        modelID: trimmed.slice(slash + 1),
+      };
+    }
+    const rec = this.asRecord(value);
+    if (!rec) return undefined;
+    const providerID = this.firstNonEmptyString(rec.providerID, rec.providerId);
+    const modelID = this.firstNonEmptyString(rec.modelID, rec.modelId);
+    if (!providerID || !modelID) return undefined;
+    return { providerID, modelID };
+  }
+
+  /** Configured model for an OpenCode agent (agent.<name>.model). */
+  getConfiguredModelForAgent(
+    agent: string | undefined,
+  ): { providerID: string; modelID: string } | undefined {
+    if (!agent) return undefined;
+    return this.agentConfiguredModels.get(agent);
+  }
+
+  /**
+   * Read agent model configuration from the running OpenCode server:
+   * app.agents() (resolved models) first, config.get() agent map as fallback.
+   */
+  private async refreshConfiguredAgentModels(client: any): Promise<void> {
+    try {
+      const response = await client?.app?.agents?.();
+      const list = Array.isArray(response?.data)
+        ? response.data
+        : Array.isArray(response)
+          ? response
+          : [];
+      for (const agent of list) {
+        const name = this.firstNonEmptyString(agent?.name);
+        const model = this.parseConfiguredModelRef(agent?.model);
+        if (name && model) {
+          this.agentConfiguredModels.set(name, model);
+        }
+      }
+    } catch (error) {
+      this.logger.debug("Failed to read agent models from app.agents()", {
+        error: error instanceof Error ? error.message : String(error),
+      });
+    }
+    try {
+      const response = await client?.config?.get?.();
+      const data = this.asRecord(response?.data) ?? this.asRecord(response);
+      const agents = this.asRecord(data?.agent);
+      if (agents) {
+        for (const [name, cfg] of Object.entries(agents)) {
+          const model = this.parseConfiguredModelRef((cfg as any)?.model);
+          if (model && !this.agentConfiguredModels.has(name)) {
+            this.agentConfiguredModels.set(name, model);
+          }
+        }
+      }
+    } catch (error) {
+      this.logger.debug("Failed to read agent models from config.get()", {
+        error: error instanceof Error ? error.message : String(error),
+      });
+    }
   }
 
   /**
@@ -799,21 +871,63 @@ export class ModelAndAgentManager {
       modelID: string;
     }>("selectedModel");
 
-    if (
-      savedModel &&
-      this.selectedModel.modelID === savedModel.modelID &&
-      this.selectedModel.providerID === savedModel.providerID &&
-      (this.selectedModel.modelID !== "big-pickle" ||
-        this.selectedModel.providerID !== "opencode")
-    ) {
+    const isPlaceholderDefault = (
+      model: { providerID: string; modelID: string } | undefined,
+    ): boolean =>
+      !!model &&
+      model.providerID === "opencode" &&
+      model.modelID === "big-pickle";
+
+    const savedIsPlaceholder = isPlaceholderDefault(savedModel);
+    const currentIsPlaceholder = isPlaceholderDefault(this.selectedModel);
+
+    if (savedModel && !savedIsPlaceholder && !currentIsPlaceholder) {
       return;
     }
 
-    if (
-      this.selectedModel.modelID !== "big-pickle" ||
-      this.selectedModel.providerID !== "opencode"
-    ) {
+    if (!currentIsPlaceholder && !savedIsPlaceholder) {
       return;
+    }
+
+    // Inherit the default from OpenCode agent configuration (agent.<name>.model),
+    // mirroring the original OpenCode TUI behavior. Only placeholder/empty
+    // selections are replaced; an explicit user choice is kept.
+    try {
+      const client = this.serverManager.getClient() ??
+        (await this.serverManager.ensureRunning());
+      await this.refreshConfiguredAgentModels(client);
+      const preferredAgent = this.selectedAgent || "build";
+      const configured =
+        this.agentConfiguredModels.get(preferredAgent) ??
+        this.agentConfiguredModels.get("build");
+      if (configured) {
+        const match = models.find(
+          (m) =>
+            m.providerID === configured.providerID &&
+            m.modelID === configured.modelID,
+        );
+        if (match) {
+          await this.setSelectedModel({
+            providerID: match.providerID,
+            modelID: match.modelID,
+            providerName: match.providerName || match.providerID,
+          });
+          this.logger.info("Inherited default model from OpenCode agent config", {
+            agent: preferredAgent,
+            providerID: match.providerID,
+            modelID: match.modelID,
+          });
+          return;
+        }
+        this.logger.warn("Configured agent model not found in provider model list", {
+          agent: preferredAgent,
+          configured,
+        });
+      }
+    } catch (error) {
+      this.logger.warn("Failed to inherit default model from OpenCode config", {
+        error: error instanceof Error ? error.message : String(error),
+      });
     }
 
     try {
@@ -954,6 +1068,10 @@ export class ModelAndAgentManager {
           })
           .map((agent: any) => {
             const id = agent.name as string;
+            const configuredModel = this.parseConfiguredModelRef(agent.model);
+            if (configuredModel) {
+              this.agentConfiguredModels.set(id, configuredModel);
+            }
             const displayName = id.charAt(0).toUpperCase() + id.slice(1);
             return {
               id,

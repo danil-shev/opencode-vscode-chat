@@ -1590,6 +1590,68 @@ export class OpencodeServerManager {
    * @returns Promise resolving to the compaction response data
    * @throws {Error} If client is not available or compaction fails
    */
+  private parseModelRef(
+    value: unknown,
+  ): { providerID: string; modelID: string } | undefined {
+    if (typeof value === "string") {
+      const trimmed = value.trim();
+      const slash = trimmed.indexOf("/");
+      if (slash <= 0 || slash === trimmed.length - 1) return undefined;
+      return {
+        providerID: trimmed.slice(0, slash),
+        modelID: trimmed.slice(slash + 1),
+      };
+    }
+    if (value && typeof value === "object") {
+      const rec = value as Record<string, unknown>;
+      const providerID =
+        typeof rec.providerID === "string"
+          ? rec.providerID
+          : typeof rec.providerId === "string"
+            ? rec.providerId
+            : undefined;
+      const modelID =
+        typeof rec.modelID === "string"
+          ? rec.modelID
+          : typeof rec.modelId === "string"
+            ? rec.modelId
+            : undefined;
+      if (providerID && modelID) return { providerID, modelID };
+    }
+    return undefined;
+  }
+
+  /**
+   * Resolve the compaction model the same way original OpenCode does: use
+   * `agent.compaction.model` from server config (or the resolved compaction
+   * agent entry), falling back to the model supplied by the caller.
+   */
+  private async resolveConfiguredCompactionModel(
+    fallback: { providerID: string; modelID: string },
+  ): Promise<{ providerID: string; modelID: string }> {
+    const client: any = this.client;
+    if (client) {
+      try {
+        const cfg = await client.config?.get?.();
+        const data = cfg?.data ?? cfg;
+        const fromConfig = this.parseModelRef(data?.agent?.compaction?.model);
+        if (fromConfig) return fromConfig;
+      } catch (error) {
+        log.debug("Failed to read compaction model from config", { error });
+      }
+      try {
+        const res = await client.app?.agents?.();
+        const list = Array.isArray(res?.data) ? res.data : [];
+        const compactionAgent = list.find((agent: any) => agent?.name === "compaction");
+        const fromAgent = this.parseModelRef(compactionAgent?.model);
+        if (fromAgent) return fromAgent;
+      } catch (error) {
+        log.debug("Failed to read compaction model from agents list", { error });
+      }
+    }
+    return fallback;
+  }
+
   async compactSession(
     sessionId: string,
     model: { providerID: string; modelID: string },
@@ -1603,15 +1665,18 @@ export class OpencodeServerManager {
 
     try {
       const workspaceDirectory = this.getWorkspaceDirectory();
+      const compactionModel = await this.resolveConfiguredCompactionModel(model);
       log.info("[OPENCOD GO MODEL] compactSession called", {
         sessionId,
-        providerID: model.providerID,
-        modelID: model.modelID,
+        providerID: compactionModel.providerID,
+        modelID: compactionModel.modelID,
+        requestedProviderID: model.providerID,
+        requestedModelID: model.modelID,
       });
       const result = await this.client.session.summarize({
         sessionID: sessionId,
-        providerID: model.providerID,
-        modelID: model.modelID,
+        providerID: compactionModel.providerID,
+        modelID: compactionModel.modelID,
         ...(workspaceDirectory ? { directory: workspaceDirectory } : {}),
       });
       return result;
