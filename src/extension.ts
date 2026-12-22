@@ -25,6 +25,8 @@
  */
 
 import * as vscode from "vscode";
+import * as crypto from "crypto";
+import WebSocket from "ws";
 import { installInspectorNetworkCompatibility } from "./utils/InspectorNetworkCompatibility";
 import { OpencodeServerManager } from "./services/OpencodeServerManager";
 import { OpencodeChatSessions } from "./services/OpencodeChatSessions";
@@ -346,6 +348,75 @@ export async function activate(context: vscode.ExtensionContext) {
     context.subscriptions.push(
       vscode.commands.registerCommand("opencode.focus", async () => {
         await vscode.commands.executeCommand("opencode.chatView.focus");
+      }),
+    );
+
+    // Create a new OpenCode session in the Agent Host so it appears in the
+    // Agents window session list.
+    context.subscriptions.push(
+      vscode.commands.registerCommand("opencode.newAgentsChat", async () => {
+        const port = context.globalState.get<number>("opencode.agentHost.port") ?? 41897;
+        try {
+          await new Promise<void>((resolve, reject) => {
+            const socket = new WebSocket(`ws://127.0.0.1:${port}`);
+            const pending = new Map<number, (msg: any) => void>();
+            let nextId = 1;
+            const timeout = setTimeout(() => {
+              try { socket.close(); } catch { /* ignore */ }
+              reject(new Error("OpenCode agent host timeout"));
+            }, 10000);
+            const sendReq = (method: string, params: unknown) =>
+              new Promise<any>((res) => {
+                const id = nextId++;
+                pending.set(id, res);
+                socket.send(JSON.stringify({ jsonrpc: "2.0", id, method, params }));
+              });
+            socket.on("open", () => {
+              void (async () => {
+                try {
+                  await sendReq("initialize", {
+                    channel: "ahp-root://",
+                    protocolVersions: ["1.0.0", "0.9.0"],
+                    clientId: "opencode-vscode-command",
+                    initialSubscriptions: [],
+                  });
+                  const res = await sendReq("createSession", {
+                    channel: `ahp-session:/${crypto.randomUUID()}`,
+                  });
+                  clearTimeout(timeout);
+                  try { socket.close(); } catch { /* ignore */ }
+                  if (res?.error) reject(new Error(res.error.message ?? "createSession failed"));
+                  else resolve();
+                } catch (error) {
+                  clearTimeout(timeout);
+                  try { socket.close(); } catch { /* ignore */ }
+                  reject(error);
+                }
+              })();
+            });
+            socket.on("message", (raw) => {
+              try {
+                const msg = JSON.parse(raw.toString());
+                if (msg.id && pending.has(msg.id)) {
+                  const callback = pending.get(msg.id);
+                  pending.delete(msg.id);
+                  callback?.(msg);
+                }
+              } catch { /* ignore */ }
+            });
+            socket.on("error", (error) => {
+              clearTimeout(timeout);
+              reject(error);
+            });
+          });
+          vscode.window.showInformationMessage(
+            "OpenCode chat created — open it in the Agents window.",
+          );
+        } catch (error) {
+          vscode.window.showErrorMessage(
+            `Failed to create OpenCode chat: ${error instanceof Error ? error.message : String(error)}`,
+          );
+        }
       }),
     );
 

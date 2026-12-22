@@ -11,9 +11,9 @@
   "bugs": {
     "url": "https://github.com/chryzxc/vscode-opencode/issues"
   },
-  "version": "0.5.4",
+  "version": "0.5.5",
   "opencodeCompatibility": {
-    "extensionVersion": "0.5.4",
+    "extensionVersion": "0.5.5",
     "sdk": {
       "package": "@opencode-ai/sdk",
       "supportedRange": ">=1.18.0 <1.20.0",
@@ -132,6 +132,10 @@
       {
         "command": "opencode.restartServer",
         "title": "OpenCode: Restart Server"
+      },
+      {
+        "command": "opencode.newAgentsChat",
+        "title": "OpenCode: New Agents Chat"
       }
     ],
     "keybindings": [
