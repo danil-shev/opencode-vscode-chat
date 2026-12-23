@@ -95,6 +95,7 @@ export class OpencodeAgentHost implements vscode.Disposable {
   private sessionsByOpenCodeId = new Map<string, HostSession>();
   private chatToSession = new Map<string, HostSession>();
   private sessionsRefreshedAt = 0;
+  private watches = new Map<string, { root: string; recursive: boolean; excludes?: { items: string[] } }>();
 
   constructor(
     private readonly serverManager: OpencodeServerManager,
@@ -383,6 +384,38 @@ export class OpencodeAgentHost implements vscode.Disposable {
       }
       case "fetchTurns":
         return {};
+      case "createResourceWatch": {
+        const uri = typeof params.uri === "string" ? params.uri : "";
+        if (!uri) throw new Error("createResourceWatch requires uri");
+        const channel = `ahp-resource-watch:/${crypto.randomUUID()}`;
+        this.watches.set(channel, {
+          root: uri,
+          recursive: params.recursive === true,
+          ...(params.excludes && typeof params.excludes === "object"
+            ? { excludes: params.excludes }
+            : {}),
+        });
+        return { channel };
+      }
+      case "resourceResolve": {
+        const uri = typeof params.uri === "string" ? params.uri : "";
+        try {
+          const parsed = vscode.Uri.parse(uri);
+          if (parsed.scheme !== "file") throw new Error("unsupported");
+          const stat = await fs.promises.stat(parsed.fsPath);
+          return {
+            type: stat.isDirectory() ? "directory" : "file",
+            uri,
+            ...(stat.isDirectory() ? { children: [] } : {}),
+          };
+        } catch {
+          throw new Error(`Resource not found: ${uri}`);
+        }
+      }
+      case "resourceList":
+        return { entries: [] };
+      case "resourceRead":
+        throw new Error("resourceRead is not supported by OpenCode agent host");
       case "completions":
         return { items: [] };
       case "resolveSessionConfig":
@@ -870,6 +903,19 @@ export class OpencodeAgentHost implements vscode.Disposable {
       const session = this.chatToSession.get(channel);
       if (!session) return undefined;
       return { resource: channel, state: session.chatState, fromSeq: this.seq };
+    }
+    if (channel.startsWith("ahp-resource-watch:/")) {
+      const watch = this.watches.get(channel);
+      if (!watch) return undefined;
+      return {
+        resource: channel,
+        state: {
+          root: watch.root,
+          recursive: watch.recursive,
+          ...(watch.excludes ? { excludes: watch.excludes } : {}),
+        },
+        fromSeq: this.seq,
+      };
     }
     return undefined;
   }
