@@ -13016,9 +13016,13 @@ const hasVisibleResponseSectionContent =
 
         {selectedSubagentId &&
           (() => {
-            const selected = subagents.find(
-              (subagent) => subagent.id === selectedSubagentId,
-            );
+            const selected =
+              subagents.find(
+                (subagent) => subagent.id === selectedSubagentId,
+              ) ||
+              (subagentDetailsById?.[selectedSubagentId] as
+                | SubagentDetail
+                | undefined);
             if (!selected) return null;
 
             const detailData =
@@ -13039,6 +13043,20 @@ const hasVisibleResponseSectionContent =
                 title={title}
                 detail={detailData}
                 parentResponseFinished={isParentResponseFinished}
+                nestedDetails={Object.values(subagentDetailsById || {}).filter(
+                  (candidate): candidate is SubagentDetail => {
+                    const nested = candidate as SubagentDetail | undefined;
+                    return Boolean(
+                      nested &&
+                        selected.childSessionId &&
+                        nested.parentSessionId === selected.childSessionId &&
+                        nested.id !== selected.id,
+                    );
+                  },
+                )}
+                onSelectNested={(id) =>
+                  dispatch({ type: "SELECT_SUBAGENT", payload: id })
+                }
                 onClose={closeSubagentModal}
               />
             );

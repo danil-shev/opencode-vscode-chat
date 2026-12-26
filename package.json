@@ -11,7 +11,7 @@
   "bugs": {
     "url": "https://github.com/chryzxc/vscode-opencode/issues"
   },
-  "version": "0.5.8",
+  "version": "0.6.2",
   "opencodeCompatibility": {
     "extensionVersion": "0.5.8",
     "sdk": {

@@ -28,7 +28,7 @@
 
 import { tsImport } from "tsx/esm/api";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -45,7 +45,7 @@ export async function importWebviewModule(repoRelativePath) {
     throw new Error("importWebviewModule: repoRelativePath must be a non-empty string");
   }
   const resolved = path.resolve(repoRoot, repoRelativePath);
-  const mod = await tsImport(resolved, import.meta.url);
+  const mod = await tsImport(pathToFileURL(resolved).href, import.meta.url);
   return mod;
 }
 

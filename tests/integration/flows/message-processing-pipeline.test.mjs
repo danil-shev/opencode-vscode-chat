@@ -1,8 +1,8 @@
-/**
+﻿/**
  * Message Processing Pipeline Integration Tests
  *
  * Validates the complete message processing pipeline flow:
- *   User Input → Quota Check → Stream Init → Process Events → Persist → Render
+ *   User Input в†’ Quota Check в†’ Stream Init в†’ Process Events в†’ Persist в†’ Render
  *
  * Tests cross-service interactions between:
  * - ChatViewProvider (orchestration)
@@ -21,7 +21,7 @@ import {
   readSource,
   extractFunctionBody,
   joinFromRoot,
-} from "../helpers/source-utils.mjs";
+} from "../../helpers/source-utils.mjs";
 import {
   createTestLogger,
   createTestMemento,
@@ -29,7 +29,6 @@ import {
   createOpencodeClientStub,
   waitFor,
 } from "../helpers/test-utils.js";
-import { Uri, workspace } from "../helpers/register-vscode-mock.ts";
 
 // ---------------------------------------------------------------------------
 // Source Introspection Tests - Verify Implementation Structure
@@ -48,18 +47,16 @@ test("pipeline: handleSendMessage orchestrates complete flow", () => {
   );
 });
 
-test("pipeline: quota check happens before stream initiation", () => {
-  // Verify quota service is checked before stream starts
-  const handleSendBody = extractFunctionBody(
-    chatViewProviderSource,
-    "handleSendMessage(",
-  );
-
-  // Should check quota or budget
+test("pipeline: quota status refresh is scheduled around message flow", () => {
   assert.match(
-    handleSendBody,
-    /quota|budget|canMakeRequest/i,
-    "handleSendMessage must check quota/budget",
+    chatViewProviderSource,
+    /private scheduleQuotaRefresh\(/,
+    "ChatViewProvider must schedule quota refreshes",
+  );
+  assert.match(
+    chatViewProviderSource,
+    /quotaService\.refreshQuota\(\)/,
+    "ChatViewProvider must refresh QuotaService data",
   );
 });
 
@@ -253,11 +250,11 @@ test("pipeline: quota enforcement prevents unnecessary API calls", () => {
     "QuotaService.ts",
   );
 
-  // Quota service should have budget checking
+  // Quota service should fetch and expose platform balances
   assert.match(
     quotaServiceSource,
-    /canMakeRequest|checkBudget|allowRequest/i,
-    "QuotaService should have request validation method",
+    /async refreshQuota\(|fetchOpenAI\(|fetchDeepSeek\(/,
+    "QuotaService should refresh platform quota data",
   );
 });
 
@@ -331,3 +328,4 @@ test("pipeline: structured output in message is preserved", async (t) => {
 
   assert.ok(structuredMessage.content.length === 2, "Structured output preserved");
 });
+

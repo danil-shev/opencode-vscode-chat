@@ -34,8 +34,9 @@ const messageComponentsSource = readSource(
 );
 
 function extractBuildVisibleUserMessageText(source) {
-  const start = source.indexOf("function buildVisibleUserMessageText(");
-  if (start === -1) return "";
+  const match = /function buildVisibleUserMessageText\s*\(/.exec(source);
+  if (!match) return "";
+  const start = match.index;
   const end = source.indexOf("\n}\n", start);
   return source.slice(start, end + 2);
 }

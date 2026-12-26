@@ -1366,7 +1366,8 @@ export class SubagentTracker {
 
     if (
       (partType === "subtask" || partType === "agent") &&
-      sessionId === this.activeSessionId
+      (sessionId === this.activeSessionId ||
+        this.childSessionToSubagentId.has(sessionId))
     ) {
       const detailId = this.makeSubtaskSubagentId(sessionId, messageId, partId);
       const existing = this.detailsById.get(detailId);
@@ -1695,7 +1696,12 @@ export class SubagentTracker {
       },
     });
 
-    if (this.activeSessionId && parentSessionId !== this.activeSessionId) {
+    const isNestedParent = this.childSessionToSubagentId.has(parentSessionId);
+    if (
+      this.activeSessionId &&
+      parentSessionId !== this.activeSessionId &&
+      !isNestedParent
+    ) {
       return;
     }
 
@@ -1731,9 +1737,10 @@ export class SubagentTracker {
     this.pendingSubtasksByParentSessionId.set(parentSessionId, pending);
 
     if (!detailId) {
-      const parentMessageId =
-        this.latestParentMessageBySessionId.get(parentSessionId) ||
-        `orphan-${childSessionId}`;
+      const parentMessageId = isNestedParent
+        ? `orphan-${childSessionId}`
+        : this.latestParentMessageBySessionId.get(parentSessionId) ||
+          `orphan-${childSessionId}`;
       detailId = `orphan:${parentSessionId}:${childSessionId}`;
 
       // Get provider/model from info object or fall back to selected model

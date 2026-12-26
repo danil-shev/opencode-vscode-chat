@@ -18,7 +18,7 @@ import {
   readSource,
   extractFunctionBody,
   joinFromRoot,
-} from "../../integration/helpers/source-utils.mjs";
+} from "../../helpers/source-utils.mjs";
 import {
   createTestLogger,
   captureMessages,

@@ -1,4 +1,6 @@
+// eslint-disable-next-line @typescript-eslint/triple-slash-reference
 /// <reference path="../types/proposals/vscode.proposed.chatParticipantPrivate.d.ts" />
+// eslint-disable-next-line @typescript-eslint/triple-slash-reference
 /// <reference path="../types/proposals/vscode.proposed.chatSessionsProvider.d.ts" />
 import * as vscode from "vscode";
 import * as fs from "fs";
@@ -432,7 +434,7 @@ export class OpencodeChatSessions implements vscode.Disposable {
     const sessionId = this.sessionIdFromResource(resource);
     const key = this.resourceKey(resource);
     const history: any[] = [];
-    let options: Record<string, string> = {
+    const options: Record<string, string> = {
       model: catalog.defaultModelId,
       agent: catalog.defaultAgent,
       ...(this.sessionOptions.get(key) ?? {}),

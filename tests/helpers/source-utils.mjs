@@ -11,7 +11,7 @@ export function readSource(filePaths, label) {
   for (const p of paths) {
     const abs = path.isAbsolute(p) ? p : path.join(repoRoot, p);
     if (fs.existsSync(abs)) {
-      return fs.readFileSync(abs, 'utf8');
+      return fs.readFileSync(abs, 'utf8').replace(/\r\n/g, '\n');
     }
   }
   throw new Error(`Could not find source for ${label || (Array.isArray(filePaths) ? filePaths[0] : filePaths)}`);
@@ -23,7 +23,7 @@ export function readAllSources(filePaths, label) {
   for (const p of paths) {
     const abs = path.isAbsolute(p) ? p : path.join(repoRoot, p);
     if (fs.existsSync(abs)) {
-      combined += '\n\n/* FILE: ' + p + ' */\n\n' + fs.readFileSync(abs, 'utf8');
+      combined += '\n\n/* FILE: ' + p + ' */\n\n' + fs.readFileSync(abs, 'utf8').replace(/\r\n/g, '\n');
     }
   }
   if (!combined) {

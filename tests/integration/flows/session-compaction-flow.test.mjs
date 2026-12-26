@@ -20,7 +20,7 @@ import {
   readSource,
   extractFunctionBody,
   joinFromRoot,
-} from "../helpers/source-utils.mjs";
+} from "../../helpers/source-utils.mjs";
 import {
   createTestLogger,
   createTestMemento,

@@ -291,6 +291,8 @@ type SubagentDetailModalProps = {
 	title: string;
 	detail: SubagentDetail;
 	parentResponseFinished: boolean;
+	nestedDetails?: SubagentDetail[];
+	onSelectNested?: (id: string) => void;
 	onClose: () => void;
 };
 
@@ -299,6 +301,8 @@ export function SubagentDetailModal({
 	title,
 	detail,
 	parentResponseFinished,
+	nestedDetails = [],
+	onSelectNested,
 	onClose,
 }: SubagentDetailModalProps) {
 	useEffect(() => {
@@ -443,6 +447,39 @@ export function SubagentDetailModal({
 				</div>
 
 				<div className="oc-modal-content min-h-0 overflow-y-auto overscroll-contain p-2.5 sm:p-3">
+					{nestedDetails.length > 0 && (
+						<div className="mb-2 border-b border-oc-border-soft pb-2">
+							<div className="mb-1.5 flex items-center justify-between">
+								<span className="text-[11px] font-medium uppercase tracking-wider text-oc-text-soft">
+									Nested Subagents
+								</span>
+								<span className="rounded-md border border-oc-border-soft px-2 py-0.5 text-[10px] font-medium text-oc-text-soft">
+									{nestedDetails.length}
+								</span>
+							</div>
+							<div className="flex flex-col gap-1">
+								{nestedDetails.map((nested) => (
+									<button
+										key={nested.id}
+										type="button"
+										className="flex w-full items-center justify-between gap-2 rounded-md border border-oc-border-soft bg-oc-bg-soft/40 px-2.5 py-1.5 text-left transition-colors hover:bg-oc-panel-soft"
+										onClick={() => onSelectNested?.(nested.id)}
+									>
+										<span className="min-w-0 flex-1 truncate text-[11px] font-medium">
+											{nested.agentId?.trim() || "Subagent"}
+											{nested.latestActivity ? ` — ${nested.latestActivity}` : ""}
+										</span>
+										<Badge
+											variant="outline"
+											className="h-4 shrink-0 px-1.5 text-[9px] font-medium tracking-wider"
+										>
+											{(nested.status || "running").toUpperCase()}
+										</Badge>
+									</button>
+								))}
+							</div>
+						</div>
+					)}
 					<div className="mb-2 flex items-center justify-between border-b border-oc-border-soft pb-1.5">
 						<span className="text-[11px] font-medium uppercase tracking-wider text-oc-text-soft">
 							Activity Timeline

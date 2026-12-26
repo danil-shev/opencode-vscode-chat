@@ -1739,7 +1739,7 @@ export class OpencodeServerManager {
           const match = text.match(/https?:\/\/[^\s]+/);
           if (text.includes("listening") && match) {
             clearTimeout(timeout);
-            resolve(match[0].replace(/[^0-9a-zA-Z:/.\-]/g, ""));
+            resolve(match[0].replace(/[^0-9a-zA-Z:/.-]/g, ""));
           }
         };
         proc.stdout?.on("data", onData);

@@ -519,4 +519,62 @@ describe("SubagentTracker", () => {
       assert.equal(erroredDetail?.modelID, "gpt-5-nano");
     });
   });
+
+  describe("nested subagents", () => {
+    it("tracks a grandchild subtask spawned from a known child session", () => {
+      tracker.consumeStreamEvent(
+        makeEvent("message.part.updated", {
+          part: makeSubtaskPart("parent-session-1", "msg-1", "part-1", {
+            description: "Child work",
+            agent: "gpt-sol-planner",
+          }),
+        }),
+      );
+      tracker.consumeStreamEvent(
+        makeEvent("session.created", {
+          info: { id: "child-1", parentID: "parent-session-1" },
+        }),
+      );
+
+      const nestedPayload = tracker.consumeStreamEvent(
+        makeEvent("message.part.updated", {
+          part: makeSubtaskPart("child-1", "msg-child-1", "part-grand", {
+            description: "Grandchild work",
+            agent: "explore",
+          }),
+        }),
+      );
+
+      assert.ok(nestedPayload, "nested subtask should emit a payload");
+      const nested = Object.values(nestedPayload.detailsById).find(
+        (detail) => detail.latestActivity === "Grandchild work",
+      );
+      assert.ok(nested, "grandchild detail should be tracked");
+      assert.equal(nested.parentSessionId, "child-1");
+      assert.equal(nested.agentId, "explore");
+      assert.ok(
+        "msg-child-1" in nestedPayload.summariesByParentMessageId,
+        "grandchild summary should stay keyed by the child-session message",
+      );
+      assert.ok(
+        !("msg-1" in nestedPayload.summariesByParentMessageId) ||
+          !nestedPayload.summariesByParentMessageId["msg-1"].some(
+            (summary) => summary.id === nested.id,
+          ),
+        "grandchild must not be rendered as a sibling in the parent transcript",
+      );
+
+      const boundPayload = tracker.consumeStreamEvent(
+        makeEvent("session.created", {
+          info: { id: "grand-1", parentID: "child-1" },
+        }),
+      );
+      assert.ok(boundPayload, "grandchild session.created should bind to the pending detail");
+      const boundNested = Object.values(boundPayload.detailsById).find(
+        (detail) => detail.id === nested.id,
+      );
+      assert.equal(boundNested?.childSessionId, "grand-1");
+      assert.equal(boundNested?.parentSessionId, "child-1");
+    });
+  });
 });

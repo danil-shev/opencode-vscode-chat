@@ -20,7 +20,7 @@ import {
   readSource,
   extractFunctionBody,
   joinFromRoot,
-} from "../helpers/source-utils.mjs";
+} from "../../helpers/source-utils.mjs";
 import {
   createTestLogger,
   captureMessages,
@@ -350,11 +350,11 @@ test("structured-output: streaming with progressive structured output", async (t
     },
     {
       type: "message.part.updated",
-      properties: { part: { text: 'create' },
+      properties: { part: { text: 'create' } },
     },
     {
       type: "message.part.updated",
-      properties: { part: { text: '"}' },
+      properties: { part: { text: '"}' } },
     },
     {
       type: "message.updated",

@@ -1,4 +1,4 @@
-/**
+﻿/**
  * WebView State Synchronization Regression Tests
  *
  * These tests prevent regression of bugs related to state synchronization
@@ -19,7 +19,7 @@ import {
   readSource,
   extractFunctionBody,
   joinFromRoot,
-} from "../../integration/helpers/source-utils.mjs";
+} from "../../helpers/source-utils.mjs";
 import {
   createTestLogger,
   createTestMemento,
@@ -179,7 +179,7 @@ test("REGRESSION: session switch updates webview state correctly", async (t) => 
     messages: [
       { role: "user", content: [{ type: "text", text: "Hello from session 2" }] },
     ],
-  ];
+  };
 
   memento.update(`session:${session1.id}`, JSON.stringify(session1));
   memento.update(`session:${session2.id}`, JSON.stringify(session2));
@@ -302,7 +302,7 @@ test("REGRESSION: progressive rendering maintains consistency after sync", async
     { type: "message.part.updated", properties: { part: { text: "Part 3" } } },
   ];
 
-  progressiveEvents.forEach((e) => webviewMessages.postMessage({ type: "streamEvent", event: e } }));
+  progressiveEvents.forEach((e) => webviewMessages.postMessage({ type: "streamEvent", event: e }));
 
   const messages = webviewMessages.getMessages();
   assert.equal(messages.length, 4, "All events should be captured");
@@ -469,3 +469,4 @@ test("REGRESSION: theme changes trigger webview updates", () => {
     "ChatViewProvider should handle theme updates",
   );
 });
+

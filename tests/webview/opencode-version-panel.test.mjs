@@ -85,16 +85,21 @@ test("active task panel renders both versions in the session section", () => {
   assert.match(panelSource, /sdkVersion,/, "panel should read sdkVersion from app state");
 });
 
-test("compatibility warning waits for numeric SDK and server versions", () => {
+test("compatibility warning relies on host warnings and hides when none are present", () => {
   assert.match(
     handlerSource,
-    /const sdkParts = sdkLabel\?\.match\(/,
-    "compatibility checks should parse the SDK major/minor version",
+    /if \(warnings\.length === 0\) return null;/,
+    "compatibility warnings must stay hidden when the host reports no mismatch",
   );
   assert.match(
     handlerSource,
-    /if \(!sdkParts \|\| !serverParts\) return null;/,
-    "compatibility warnings must stay hidden until both versions are known",
+    /const sdkLabel = sdkVersion \|\| warnings\.find\(/,
+    "compatibility warning should label the SDK version",
+  );
+  assert.match(
+    handlerSource,
+    /const serverLabel = serverVersion \|\| warnings\.find\(/,
+    "compatibility warning should label the server version",
   );
 });
 
